@@ -1,5 +1,6 @@
 """MAZE OF THE UNDEAD - Main Application Entry Point and Screen State Machine."""
 
+import ctypes
 import sys
 from typing import Dict
 import pygame
@@ -24,8 +25,15 @@ class GameApp:
     """Top-level Pygame loop and screen router for MAZE OF THE UNDEAD."""
 
     def __init__(self) -> None:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
         pygame.init()
-        self.screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
+        self.screen = pygame.display.set_mode(
+            (SCREEN_WIDTH, SCREEN_HEIGHT),
+            pygame.SCALED | pygame.RESIZABLE,
+        )
         pygame.display.set_caption(GAME_TITLE)
         self.clock = pygame.time.Clock()
 
@@ -110,7 +118,7 @@ class GameApp:
             self.transition(nav_u)
 
         self.screens[self.current_key].draw(self.screen, self.ctx)
-        if self.settings.scanlines_enabled and self.current_key != "MAIN_MENU":
+        if self.settings.scanlines_enabled and self.current_key not in ("MAIN_MENU", "HOW_TO_PLAY"):
             self.scanlines.draw(self.screen)
         pygame.display.flip()
 
