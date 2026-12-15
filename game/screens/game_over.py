@@ -68,8 +68,8 @@ class GameOverScreen(BaseScreen):
         draw_panel(surface, art_box, border_color=BLOOD_RED, bg_color=(18, 9, 11), glow=True)
         draw_zombie_silhouette_art(
             surface,
-            center=(art_box.centerx, art_box.centery - 20),
-            scale=1.65,
+            center=(art_box.centerx, art_box.centery),
+            scale=1.45,
             anim_time=self.anim_time,
             accent=BLOOD_RED,
             eye_color=BLOOD_RED,

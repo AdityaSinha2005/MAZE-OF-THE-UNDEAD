@@ -1,10 +1,9 @@
-"""Screen 1: Cinematic Horror-Arcade Main Menu."""
+"""Screen 1: Cinematic Horror-Arcade Main Menu (matching Survival Protocol layout)."""
 
 from typing import Optional
 import pygame
 
 from game.config import (
-    ALGO_BFS,
     BG_PRIMARY,
     BLOOD_RED,
     GAME_SUBTITLE,
@@ -15,46 +14,181 @@ from game.config import (
     TOXIC_PURPLE,
     WHITE,
 )
-from game.graphics.sprites import draw_maze_bg_backdrop, draw_zombie_silhouette_art
-from game.graphics.theme import (
-    NeonButton,
-    draw_badge,
-    draw_panel,
-    draw_top_chrome,
-)
+from game.graphics.sprites import draw_zombie_silhouette_art
+from game.graphics.theme import FontBook, draw_glow_rect
 from game.screens.base import BaseScreen, ScreenContext
 
 
+class _MenuButton:
+    """Clean rounded arcade button matching the Main Menu reference aesthetic."""
+
+    def __init__(
+        self,
+        rect: pygame.Rect,
+        text: str,
+        border_color: tuple[int, int, int],
+        text_color: tuple[int, int, int],
+        bg_color: tuple[int, int, int],
+        filled: bool = False,
+        font_size: int = 18,
+    ) -> None:
+        self.rect = rect
+        self.text = text
+        self.border_color = border_color
+        self.text_color = text_color
+        self.bg_color = bg_color
+        self.filled = filled
+        self.font_size = font_size
+        self.hovered = False
+
+    def update(self, mouse_pos: tuple[int, int]) -> bool:
+        was = self.hovered
+        self.hovered = self.rect.collidepoint(mouse_pos)
+        return self.hovered and not was
+
+    def is_clicked(self, event: pygame.event.Event) -> bool:
+        return (
+            event.type == pygame.MOUSEBUTTONDOWN
+            and event.button == 1
+            and self.rect.collidepoint(event.pos)
+        )
+
+    def draw(self, surface: pygame.Surface, fonts: FontBook) -> None:
+        font = fonts.h3 if self.font_size >= 18 else fonts.body_bold
+        if self.filled:
+            bg = (88, 255, 58) if self.hovered else self.bg_color
+            draw_glow_rect(surface, self.rect, NEON_GREEN, radius=8, layers=2, max_alpha=58 if self.hovered else 36)
+            pygame.draw.rect(surface, bg, self.rect, border_radius=8)
+        else:
+            bg = tuple(min(255, c + 12) for c in self.bg_color) if self.hovered else self.bg_color
+            if self.hovered:
+                draw_glow_rect(surface, self.rect, self.border_color, radius=8, layers=2, max_alpha=46)
+            pygame.draw.rect(surface, bg, self.rect, border_radius=8)
+            pygame.draw.rect(
+                surface,
+                WHITE if self.hovered else self.border_color,
+                self.rect,
+                width=2 if self.hovered else 1,
+                border_radius=8,
+            )
+
+        lbl = font.render(self.text, True, self.text_color)
+        surface.blit(lbl, lbl.get_rect(center=self.rect.center))
+
+
+def _draw_scifi_title_text(
+    surface: pygame.Surface,
+    text: str,
+    topleft: tuple[int, int],
+    color: tuple[int, int, int],
+    letter_h: int = 58,
+    letter_w: int = 52,
+    gap: int = 12,
+    stroke: int = 8,
+) -> int:
+    """Draw wide, chamfered futuristic sci-fi display lettering at 2x supersampling."""
+    glyph_strokes: dict[str, list[list[tuple[float, float]]]] = {
+        "M": [[(0.0, 1.0), (0.0, 0.0), (0.5, 0.56), (1.0, 0.0), (1.0, 1.0)]],
+        "A": [
+            [(0.0, 1.0), (0.0, 0.24), (0.24, 0.0), (0.76, 0.0), (1.0, 0.24), (1.0, 1.0)],
+            [(0.04, 0.62), (0.96, 0.62)],
+        ],
+        "Z": [[(0.04, 0.0), (0.96, 0.0), (0.04, 1.0), (0.96, 1.0)]],
+        "E": [
+            [(0.96, 0.0), (0.16, 0.0), (0.0, 0.18), (0.0, 0.82), (0.16, 1.0), (0.96, 1.0)],
+            [(0.04, 0.5), (0.78, 0.5)],
+        ],
+        "O": [[(0.18, 0.0), (0.82, 0.0), (1.0, 0.2), (1.0, 0.8), (0.82, 1.0), (0.18, 1.0), (0.0, 0.8), (0.0, 0.2), (0.18, 0.0)]],
+        "F": [
+            [(0.96, 0.0), (0.16, 0.0), (0.0, 0.18), (0.0, 1.0)],
+            [(0.04, 0.5), (0.78, 0.5)],
+        ],
+        "T": [[(0.0, 0.0), (1.0, 0.0)], [(0.5, 0.0), (0.5, 1.0)]],
+        "H": [[(0.0, 0.0), (0.0, 1.0)], [(1.0, 0.0), (1.0, 1.0)], [(0.0, 0.5), (1.0, 0.5)]],
+        "U": [[(0.0, 0.0), (0.0, 0.82), (0.18, 1.0), (0.82, 1.0), (1.0, 0.82), (1.0, 0.0)]],
+        "N": [[(0.0, 1.0), (0.0, 0.0), (1.0, 1.0), (1.0, 0.0)]],
+        "D": [[(0.0, 0.0), (0.78, 0.0), (1.0, 0.22), (1.0, 0.78), (0.78, 1.0), (0.0, 1.0), (0.0, 0.0)]],
+    }
+
+    scale = 2
+    total_w = 0
+    for ch in text:
+        total_w += (int(letter_w * 0.58) if ch == " " else letter_w) + gap
+    total_w = max(1, total_w - gap)
+
+    pad = stroke * 2
+    canvas = pygame.Surface(((total_w + pad * 2) * scale, (letter_h + pad * 2) * scale), pygame.SRCALPHA)
+
+    cursor_x = pad
+    for ch in text:
+        if ch == " ":
+            cursor_x += int(letter_w * 0.58) + gap
+            continue
+        strokes = glyph_strokes.get(ch, [])
+        for polyline in strokes:
+            pts = [
+                (
+                    int((cursor_x + px * letter_w) * scale),
+                    int((pad + py * letter_h) * scale),
+                )
+                for px, py in polyline
+            ]
+            pygame.draw.lines(canvas, color, False, pts, stroke * scale)
+            for pt in pts:
+                pygame.draw.circle(canvas, color, pt, (stroke * scale) // 2)
+        cursor_x += letter_w + gap
+
+    smooth = pygame.transform.smoothscale(canvas, (total_w + pad * 2, letter_h + pad * 2))
+    surface.blit(smooth, (topleft[0] - pad, topleft[1] - pad))
+    return total_w
+
+
 class MainMenuScreen(BaseScreen):
-    """Cinematic main menu with glowing title, maze backdrop, and zombie silhouette."""
+    """Cinematic main menu matching the Nightshift Games Survival Protocol design."""
 
     def __init__(self) -> None:
         self.anim_time: float = 0.0
-        self.btn_start = NeonButton(
-            pygame.Rect(92, 430, 260, 56),
+        self._grid_bg: Optional[pygame.Surface] = None
+
+        # Exact button geometry matching reference proportions (1440x900)
+        self.btn_start = _MenuButton(
+            pygame.Rect(88, 608, 280, 62),
             "START GAME",
-            accent=NEON_GREEN,
+            border_color=NEON_GREEN,
+            text_color=BG_PRIMARY,
+            bg_color=NEON_GREEN,
             filled=True,
         )
-        self.btn_algo_lab = NeonButton(
-            pygame.Rect(372, 430, 260, 56),
+        self.btn_algo_lab = _MenuButton(
+            pygame.Rect(386, 608, 280, 62),
             "ALGORITHM LAB",
-            accent=TOXIC_PURPLE,
+            border_color=TOXIC_PURPLE,
+            text_color=TOXIC_PURPLE,
+            bg_color=(14, 15, 24),
         )
-        self.btn_how_to_play = NeonButton(
-            pygame.Rect(92, 508, 170, 48),
+        self.btn_how_to_play = _MenuButton(
+            pygame.Rect(88, 686, 180, 50),
             "HOW TO PLAY",
-            accent=NEON_GREEN,
+            border_color=(82, 98, 114),
+            text_color=WHITE,
+            bg_color=(14, 18, 23),
+            font_size=16,
         )
-        self.btn_settings = NeonButton(
-            pygame.Rect(276, 508, 170, 48),
+        self.btn_settings = _MenuButton(
+            pygame.Rect(284, 686, 174, 50),
             "SETTINGS",
-            accent=MUTED_GREY,
+            border_color=(82, 98, 114),
+            text_color=WHITE,
+            bg_color=(14, 18, 23),
+            font_size=16,
         )
-        self.btn_exit = NeonButton(
-            pygame.Rect(460, 508, 172, 48),
+        self.btn_exit = _MenuButton(
+            pygame.Rect(474, 686, 192, 50),
             "EXIT GAME",
-            accent=BLOOD_RED,
+            border_color=BLOOD_RED,
+            text_color=BLOOD_RED,
+            bg_color=(22, 13, 15),
+            font_size=16,
         )
         self.buttons = [
             self.btn_start,
@@ -63,6 +197,65 @@ class MainMenuScreen(BaseScreen):
             self.btn_settings,
             self.btn_exit,
         ]
+
+    def _ensure_bg(self) -> pygame.Surface:
+        if self._grid_bg is not None:
+            return self._grid_bg
+        bg = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
+        bg.fill(BG_PRIMARY)
+
+        # Ultra-subtle uniform grid matching the reference backdrop
+        step = 36
+        for x in range(0, SCREEN_WIDTH, step):
+            pygame.draw.line(bg, (13, 18, 21), (x, 0), (x, SCREEN_HEIGHT), 1)
+        for y in range(0, SCREEN_HEIGHT, step):
+            pygame.draw.line(bg, (13, 18, 21), (0, y), (SCREEN_WIDTH, y), 1)
+
+        # Outer arcade frame border
+        frame = pygame.Rect(14, 14, SCREEN_WIDTH - 28, SCREEN_HEIGHT - 28)
+        pygame.draw.rect(bg, (28, 42, 34), frame, width=1, border_radius=12)
+
+        self._grid_bg = bg
+        return bg
+
+    def _draw_header(self, surface: pygame.Surface, fonts: FontBook) -> None:
+        # Left [M] rounded icon
+        emblem = pygame.Rect(40, 34, 42, 42)
+        pygame.draw.rect(surface, (13, 30, 17), emblem, border_radius=7)
+        pygame.draw.rect(surface, NEON_GREEN, emblem, width=1, border_radius=7)
+        m_txt = fonts.h3.render("M", True, NEON_GREEN)
+        surface.blit(m_txt, m_txt.get_rect(center=emblem.center))
+
+        # Two-line header label
+        surface.blit(fonts.micro.render("NIGHTSHIFT GAMES  /  SURVIVAL PROTOCOL", True, MUTED_GREY), (96, 37))
+        surface.blit(fonts.micro.render("MAIN MENU", True, (186, 198, 210)), (96, 56))
+
+        # Right build label + glowing green status dot
+        right_lbl = fonts.micro.render("FIELD BUILD 0.9.4  ·  1P", True, (176, 188, 198))
+        surface.blit(right_lbl, (SCREEN_WIDTH - right_lbl.get_width() - 68, 48))
+        pygame.draw.circle(surface, NEON_GREEN, (SCREEN_WIDTH - 46, 54), 5)
+
+        # Crisp green horizontal divider line under header
+        pygame.draw.line(surface, (46, 186, 32), (34, 94), (SCREEN_WIDTH - 34, 94), 1)
+
+    def _draw_right_maze_motifs(self, surface: pygame.Surface) -> None:
+        """Draw the clean dark-green 3x3 L-shaped maze corner brackets behind the zombie."""
+        ox, oy = 854, 188
+        col_gap = 128
+        row_gap = 128
+        arm = 64
+        line_col = (20, 42, 26)
+        conn_col = (24, 52, 32)
+
+        for r in range(3):
+            for c in range(3):
+                x = ox + c * col_gap
+                y = oy + r * row_gap
+                pygame.draw.line(surface, line_col, (x, y), (x + arm, y), 3)
+                pygame.draw.line(surface, line_col, (x, y), (x, y + arm), 3)
+                # Connecting horizontal ticks like reference
+                if c in (0, 2) and r in (0, 1):
+                    pygame.draw.line(surface, conn_col, (x + arm + 14, y + arm // 2), (x + arm + 52, y + arm // 2), 3)
 
     def handle_event(self, event: pygame.event.Event, ctx: ScreenContext) -> Optional[str]:
         if self.btn_start.is_clicked(event):
@@ -105,74 +298,71 @@ class MainMenuScreen(BaseScreen):
 
     def draw(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
         fonts = ctx.fonts
-        surface.fill(BG_PRIMARY)
+        surface.blit(self._ensure_bg(), (0, 0))
+        self._draw_header(surface, fonts)
 
-        # Atmospheric maze grid backdrop
-        draw_maze_bg_backdrop(
-            surface,
-            pygame.Rect(0, 44, SCREEN_WIDTH, SCREEN_HEIGHT - 84),
-            self.anim_time,
-            accent=NEON_GREEN,
-        )
-        draw_top_chrome(surface, fonts, "MAIN MENU", ctx.settings.sound_enabled)
-
-        # Right-side horror showcase frame with zombie silhouette
-        art_panel = pygame.Rect(730, 96, 630, 710)
-        draw_panel(surface, art_panel, border_color=(28, 42, 34), bg_color=(10, 14, 17), alpha=210)
-
-        # Faint wireframe maze inside right panel
-        draw_maze_bg_backdrop(surface, art_panel.inflate(-24, -24), self.anim_time * 1.2, accent=NEON_GREEN)
-
+        # Right side: subtle green maze corners + layered zombie artwork
+        self._draw_right_maze_motifs(surface)
         draw_zombie_silhouette_art(
             surface,
-            center=(art_panel.centerx, art_panel.centery - 20),
-            scale=1.55,
+            center=(1140, 488),
+            scale=1.52,
             anim_time=self.anim_time,
             accent=NEON_GREEN,
             eye_color=NEON_GREEN,
         )
+        sig = fonts.micro.render("UNDEAD SIGNATURE // NEAR", True, BLOOD_RED)
+        surface.blit(sig, (SCREEN_WIDTH - sig.get_width() - 96, 774))
 
-        threat_txt = fonts.micro.render("UNDEAD SIGNATURE // NEARBY CORRIDOR", True, BLOOD_RED)
-        surface.blit(threat_txt, (art_panel.right - threat_txt.get_width() - 22, art_panel.bottom - 30))
+        # Left side: Sector pill badge
+        pill = pygame.Rect(88, 204, 206, 28)
+        pygame.draw.rect(surface, (28, 14, 16), pill, border_radius=6)
+        pygame.draw.rect(surface, BLOOD_RED, pill, width=1, border_radius=6)
+        pill_txt = fonts.micro.render("SECTOR 07  /  BREACH", True, BLOOD_RED)
+        surface.blit(pill_txt, pill_txt.get_rect(center=pill.center))
 
-        # Left-side hero title & controls
-        draw_badge(surface, (92, 132), "SECTOR 01 // BIO-CONTAINMENT BREACH", fonts.micro, BLOOD_RED)
-
-        title_top = fonts.hero.render("MAZE OF", True, WHITE)
-        title_bot = fonts.hero.render("THE UNDEAD", True, NEON_GREEN)
-        surface.blit(title_top, (92, 186))
-        surface.blit(title_bot, (92, 254))
-
-        sub = fonts.h3.render(GAME_SUBTITLE, True, WHITE)
-        surface.blit(sub, (92, 336))
-        sub2 = fonts.body.render(
-            "Collect every energy crystal. Outsmart BFS & DFS hunters. Escape alive.",
-            True,
-            MUTED_GREY,
+        # Hero geometric sci-fi title
+        _draw_scifi_title_text(
+            surface,
+            "MAZE OF",
+            (88, 276),
+            color=WHITE,
+            letter_h=56,
+            letter_w=54,
+            gap=14,
+            stroke=11,
         )
-        surface.blit(sub2, (92, 372))
+        title_w = _draw_scifi_title_text(
+            surface,
+            "THE UNDEAD",
+            (88, 366),
+            color=NEON_GREEN,
+            letter_h=62,
+            letter_w=52,
+            gap=12,
+            stroke=11,
+        )
 
+        # Iconic neon green underline bar beneath THE UNDEAD
+        bar_w = min(500, title_w - 60)
+        pygame.draw.rect(surface, NEON_GREEN, pygame.Rect(88, 456, bar_w, 4), border_radius=2)
+
+        # Tagline & subcopy
+        surface.blit(fonts.h3.render(GAME_SUBTITLE, True, WHITE), (88, 486))
+        surface.blit(
+            fonts.small.render("COLLECT THE CRYSTALS. OUTRUN WHAT FOLLOWS.", True, MUTED_GREY),
+            (88, 522),
+        )
+
+        # Action buttons
         for btn in self.buttons:
             btn.draw(surface, fonts)
 
-        # Active mission config summary pill
-        algo_col = NEON_GREEN if ctx.run_state.algorithm == ALGO_BFS else TOXIC_PURPLE
-        cfg_panel = pygame.Rect(92, 588, 540, 68)
-        draw_panel(surface, cfg_panel, border_color=(32, 46, 58), bg_color=(12, 17, 22), corner_cut=8)
-        lbl = fonts.micro.render("ACTIVE MISSION CONFIGURATION", True, MUTED_GREY)
-        val = fonts.mono_bold.render(
-            f"HUNTER AI: {ctx.run_state.algorithm}   ·   DIFFICULTY: {ctx.run_state.difficulty}   ·   3 SECTORS",
-            True,
-            algo_col,
-        )
-        surface.blit(lbl, (cfg_panel.x + 18, cfg_panel.y + 12))
-        surface.blit(val, (cfg_panel.x + 18, cfg_panel.y + 34))
-
-        # Bottom keyboard hints bar
-        pygame.draw.line(surface, (24, 34, 44), (0, SCREEN_HEIGHT - 44), (SCREEN_WIDTH, SCREEN_HEIGHT - 44), 1)
-        hints = fonts.micro.render(
-            "[ ENTER ] START GAME    [ L ] ALGORITHM LAB    [ V ] BFS vs DFS VISUALIZER    [ H ] HOW TO PLAY    [ ESC ] QUIT",
+        # Clean bottom-left prompt line
+        audio_state = "AUDIO ON" if ctx.settings.sound_enabled else "AUDIO MUTED"
+        footer = fonts.micro.render(
+            f"[ ENTER ] SELECT   [ ESC ] RETURN   //   {audio_state}",
             True,
             MUTED_GREY,
         )
-        surface.blit(hints, (92, SCREEN_HEIGHT - 28))
+        surface.blit(footer, (88, 796))

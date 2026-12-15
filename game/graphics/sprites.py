@@ -222,94 +222,162 @@ def draw_zombie_silhouette_art(
     accent: Tuple[int, int, int] = NEON_GREEN,
     eye_color: Tuple[int, int, int] = NEON_GREEN,
 ) -> None:
-    """Draw a large dramatic procedural zombie silhouette illustration for Menu & Game Over."""
+    """Draw a detailed, supersampled cel-shaded horror zombie illustration."""
     cx, cy = center
-    bob = math.sin(anim_time * 1.8) * 5.0 * scale
-    cy = int(cy + bob)
+    bob = math.sin(anim_time * 1.6) * 3.5 * scale
 
-    # Eerie radial aura behind silhouette
-    aura_r = int(170 * scale)
-    aura = pygame.Surface((aura_r * 2, aura_r * 2), pygame.SRCALPHA)
-    pygame.draw.circle(aura, (*accent, 22), (aura_r, aura_r), aura_r)
-    pygame.draw.circle(aura, (*accent, 34), (aura_r, aura_r), int(aura_r * 0.65))
-    surface.blit(aura, (cx - aura_r, cy - aura_r))
+    # Render into a 2x supersampled canvas for crisp anti-aliased polygons
+    w = int(420 * scale)
+    h = int(520 * scale)
+    if w < 40 or h < 40:
+        return
 
-    # Hunched shoulders & coat silhouette
-    body_pts = [
-        (cx - int(95 * scale), cy + int(190 * scale)),
-        (cx - int(80 * scale), cy + int(45 * scale)),
-        (cx - int(45 * scale), cy + int(10 * scale)),
-        (cx + int(45 * scale), cy + int(10 * scale)),
-        (cx + int(85 * scale), cy + int(50 * scale)),
-        (cx + int(95 * scale), cy + int(190 * scale)),
+    s = 2.0 * scale
+    cw, ch = int(420 * s), int(520 * s)
+    canvas = pygame.Surface((cw, ch), pygame.SRCALPHA)
+    ox = cw // 2
+    oy = int(ch * 0.48)
+
+    def p(dx: float, dy: float) -> Tuple[int, int]:
+        return (int(ox + dx * s), int(oy + dy * s))
+
+    def poly(pts: list[Tuple[float, float]], col: Tuple[int, int, int]) -> None:
+        pygame.draw.polygon(canvas, col, [p(x, y) for x, y in pts])
+
+    # Deep circular aura disc behind zombie (matching reference)
+    disc_col = (18, 66, 23) if accent == NEON_GREEN else (68, 16, 20)
+    pygame.draw.circle(canvas, disc_col, p(0, -10), int(146 * s))
+
+    # Color ramp (slate-charcoal robe + pale corpse grey skin)
+    coat_dark = (20, 25, 30)
+    coat_mid = (34, 41, 48)
+    coat_light = (52, 61, 70)
+    skin_dark = (52, 60, 67)
+    skin_mid = (86, 97, 106)
+    skin_light = (122, 134, 144)
+
+    # --- Hanging right arm (viewer's right) ---
+    poly([(52, -32), (82, 15), (96, 86), (72, 108), (54, 92), (48, 22)], coat_mid)
+    poly([(70, 12), (96, 86), (78, 106), (66, 62)], coat_dark)
+    # Right hand claws
+    poly([(58, 96), (76, 100), (80, 126), (72, 136), (64, 122), (56, 138), (50, 118)], skin_mid)
+    poly([(66, 102), (76, 104), (77, 124), (70, 128)], skin_light)
+
+    # --- Main Tattered Coat / Torso ---
+    poly(
+        [
+            (-70, -40),
+            (-28, -56),
+            (32, -56),
+            (72, -30),
+            (86, 98),
+            (92, 178),
+            (74, 164),
+            (58, 186),
+            (38, 168),
+            (18, 190),
+            (-4, 172),
+            (-26, 192),
+            (-48, 170),
+            (-72, 186),
+            (-86, 154),
+            (-82, 40),
+        ],
+        coat_dark,
+    )
+    # Coat fold facets
+    poly([(-66, -34), (-28, -52), (-14, 12), (-32, 160), (-70, 172), (-78, 40)], coat_mid)
+    poly([(28, -48), (68, -26), (78, 92), (66, 166), (38, 162), (24, 18)], coat_mid)
+    poly([(-58, -26), (-36, -42), (-28, 18), (-54, 48)], coat_light)
+    poly([(44, -22), (66, -12), (68, 44), (48, 32)], coat_light)
+    # Inner dark V-neck chest cavity
+    poly([(-24, -52), (26, -52), (8, 38), (-12, 34)], (12, 15, 18))
+    poly([(-18, -46), (0, -24), (-10, 26)], coat_mid)
+
+    # --- Neck & Head / Skull (hunched slightly into coat collar) ---
+    poly([(-22, -66), (24, -66), (28, -42), (-24, -42)], skin_dark)
+    # Head base silhouette
+    poly(
+        [
+            (-32, -148),
+            (-8, -168),
+            (22, -162),
+            (40, -134),
+            (40, -96),
+            (26, -68),
+            (10, -54),
+            (-16, -56),
+            (-30, -76),
+            (-36, -114),
+        ],
+        skin_dark,
+    )
+    # Forehead & cheekbone cel-shading planes
+    poly([(-28, -144), (-6, -162), (20, -156), (34, -130), (24, -114), (-24, -116)], skin_mid)
+    poly([(-18, -158), (10, -158), (24, -140), (-10, -136)], skin_light)
+    # Skull crack lines
+    pygame.draw.line(canvas, (30, 36, 40), p(-2, -154), p(6, -136), max(1, int(2 * s)))
+    pygame.draw.line(canvas, (30, 36, 40), p(6, -136), p(18, -130), max(1, int(1.5 * s)))
+    # Cheek highlights
+    poly([(-32, -108), (-16, -112), (-14, -88), (-28, -82)], skin_light)
+    poly([(16, -112), (36, -108), (34, -82), (16, -86)], skin_mid)
+
+    # Deep eye sockets
+    poly([(-28, -124), (-4, -118), (-6, -102), (-26, -104)], (12, 15, 18))
+    poly([(6, -118), (32, -124), (30, -104), (8, -102)], (12, 15, 18))
+
+    # Glowing slanted zombie eyes
+    eye_pulse = 0.8 + 0.2 * math.sin(anim_time * 3.5)
+    eg_col = tuple(min(255, int(c * eye_pulse)) for c in eye_color)
+    poly([(-24, -118), (-8, -114), (-10, -108), (-22, -110)], eg_col)
+    poly([(10, -114), (28, -118), (26, -110), (12, -108)], eg_col)
+    pygame.draw.circle(canvas, WHITE, p(-15, -113), max(2, int(2.2 * s)))
+    pygame.draw.circle(canvas, WHITE, p(19, -113), max(2, int(2.2 * s)))
+
+    # Nasal cavity
+    poly([(-2, -100), (6, -100), (8, -88), (2, -91), (-5, -88)], (14, 17, 20))
+
+    # Snarling jaw & jagged teeth
+    poly([(-18, -82), (20, -82), (16, -62), (-14, -62)], (14, 16, 19))
+    for tx in (-12, -5, 2, 9, 14):
+        poly([(tx, -82), (tx + 5, -82), (tx + 2.5, -73)], (198, 206, 212))
+    for tx in (-10, -3, 4, 11):
+        poly([(tx, -62), (tx + 5, -62), (tx + 2.5, -70)], (172, 180, 188))
+
+    # Subtle crimson gash on cheek/jaw (like reference)
+    poly([(18, -84), (28, -90), (24, -78)], (196, 42, 42))
+
+    # --- Foreshortened Reaching Left Arm & Hand (viewer's left) ---
+    # Billowing sleeve cuff coming forward
+    poly([(-72, -32), (-46, -10), (-42, 68), (-64, 118), (-106, 108), (-104, 38)], coat_mid)
+    poly([(-92, 34), (-64, 18), (-56, 98), (-96, 104)], coat_light)
+    poly([(-88, 66), (-48, 56), (-52, 106), (-98, 108)], (16, 20, 24))
+
+    # Forearm / Palm reaching into foreground
+    poly([(-96, 86), (-54, 82), (-38, 128), (-54, 152), (-102, 146), (-112, 116)], skin_mid)
+    poly([(-92, 88), (-60, 86), (-54, 122), (-96, 122)], skin_light)
+
+    # 5 Clawed fingers splayed forward
+    fingers = [
+        # Thumb (right side of hand)
+        [(-56, 112), (-38, 122), (-26, 146), (-36, 154), (-52, 134)],
+        # Index
+        [(-64, 138), (-52, 164), (-56, 186), (-66, 178), (-72, 144)],
+        # Middle
+        [(-78, 142), (-74, 174), (-80, 198), (-88, 186), (-88, 144)],
+        # Ring
+        [(-94, 138), (-96, 168), (-104, 188), (-110, 174), (-102, 138)],
+        # Pinky
+        [(-106, 126), (-114, 152), (-122, 166), (-124, 152), (-114, 124)],
     ]
-    pygame.draw.polygon(surface, (18, 24, 30), body_pts)
-    pygame.draw.polygon(surface, (36, 48, 60), body_pts, width=2)
+    for f_pts in fingers:
+        poly(f_pts, skin_mid)
+        # Lighter knuckle highlight on top
+        poly([f_pts[0], f_pts[1], f_pts[4]], skin_light)
 
-    # Reaching foreground claw arm
-    arm_pts = [
-        (cx - int(48 * scale), cy + int(70 * scale)),
-        (cx - int(95 * scale), cy + int(105 * scale)),
-        (cx - int(118 * scale), cy + int(142 * scale)),
-        (cx - int(68 * scale), cy + int(152 * scale)),
-        (cx - int(32 * scale), cy + int(105 * scale)),
-    ]
-    pygame.draw.polygon(surface, (28, 36, 44), arm_pts)
-    pygame.draw.polygon(surface, (52, 66, 80), arm_pts, width=1)
-
-    # Skull / Head
-    head_rect = pygame.Rect(
-        cx - int(44 * scale),
-        cy - int(95 * scale),
-        int(88 * scale),
-        int(104 * scale),
-    )
-    pygame.draw.ellipse(surface, (38, 46, 54), head_rect)
-    pygame.draw.ellipse(surface, (74, 88, 102), head_rect, width=2)
-
-    # Jawline shadow
-    jaw_rect = pygame.Rect(
-        cx - int(30 * scale),
-        cy - int(32 * scale),
-        int(60 * scale),
-        int(44 * scale),
-    )
-    pygame.draw.ellipse(surface, (24, 30, 36), jaw_rect)
-
-    # Glowing undead eyes
-    eye_pulse = 0.75 + 0.25 * math.sin(anim_time * 4.0)
-    eye_w = max(8, int(18 * scale))
-    eye_h = max(4, int(9 * scale))
-    left_eye = (cx - int(22 * scale), cy - int(52 * scale))
-    right_eye = (cx + int(8 * scale), cy - int(52 * scale))
-
-    for ex, ey in (left_eye, right_eye):
-        eg = pygame.Surface((eye_w * 3, eye_h * 4), pygame.SRCALPHA)
-        pygame.draw.ellipse(
-            eg,
-            (*eye_color, int(110 * eye_pulse)),
-            pygame.Rect(0, 0, eye_w * 3, eye_h * 4),
-        )
-        surface.blit(eg, (ex - eye_w, ey - eye_h))
-        pygame.draw.ellipse(surface, eye_color, pygame.Rect(ex, ey, eye_w, eye_h))
-
-    # Jagged mouth teeth
-    mouth_y = cy - int(18 * scale)
-    pygame.draw.rect(
-        surface,
-        (10, 12, 15),
-        pygame.Rect(cx - int(20 * scale), mouth_y, int(40 * scale), int(14 * scale)),
-        border_radius=3,
-    )
-    for t in range(-2, 3):
-        tx = cx + int(t * 7 * scale)
-        pygame.draw.line(
-            surface,
-            (180, 190, 200),
-            (tx, mouth_y + 1),
-            (tx, mouth_y + int(12 * scale)),
-            max(1, int(2 * scale)),
-        )
+    # Smooth downscale onto destination surface
+    scaled = pygame.transform.smoothscale(canvas, (w, h))
+    surface.blit(scaled, (cx - w // 2, int(cy + bob - h * 0.48)))
 
 
 def draw_maze_bg_backdrop(
