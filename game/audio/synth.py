@@ -111,6 +111,19 @@ class SoundEngine:
                 0.34,
             ),
             "step": ([(420.0, 460.0, 0.025, "sine")], 0.14),
+            "menu_move": ([(210.0, 145.0, 0.032, "sine")], 0.14),
+            "flashlight_click": (
+                [(920.0, 420.0, 0.018, "noise"), (240.0, 120.0, 0.030, "square")],
+                0.24,
+            ),
+            "heartbeat": (
+                [
+                    (66.0, 38.0, 0.085, "sine"),
+                    (18.0, 18.0, 0.065, "sine"),
+                    (58.0, 34.0, 0.105, "sine"),
+                ],
+                0.40,
+            ),
         }
 
         for name, (segments, amp) in specs.items():
@@ -124,11 +137,11 @@ class SoundEngine:
     def set_volume(self, volume: float) -> None:
         self.volume = max(0.0, min(1.0, volume))
 
-    def play(self, name: str) -> None:
+    def play(self, name: str, volume_scale: float = 1.0) -> None:
         """Play a named synthesized sound effect if audio is enabled."""
         if not self.enabled or not self.mixer_ready:
             return
         snd = self._sounds.get(name)
         if snd is not None:
-            snd.set_volume(self.volume)
+            snd.set_volume(max(0.0, min(1.0, self.volume * volume_scale)))
             snd.play()

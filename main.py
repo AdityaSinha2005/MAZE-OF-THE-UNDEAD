@@ -12,7 +12,7 @@ from game.screens.base import BaseScreen, ScreenContext
 from game.screens.game_over import GameOverScreen
 from game.screens.gameplay import GameplayScreen
 from game.screens.how_to_play import HowToPlayScreen
-from game.screens.main_menu import MainMenuScreen
+from game.screens.menu_scene import MainMenuScreen
 from game.screens.pause_overlay import PauseOverlayScreen
 from game.screens.settings import SettingsScreen
 from game.screens.victory import VictoryScreen
@@ -110,7 +110,7 @@ class GameApp:
             self.transition(nav_u)
 
         self.screens[self.current_key].draw(self.screen, self.ctx)
-        if self.settings.scanlines_enabled:
+        if self.settings.scanlines_enabled and self.current_key != "MAIN_MENU":
             self.scanlines.draw(self.screen)
         pygame.display.flip()
 
