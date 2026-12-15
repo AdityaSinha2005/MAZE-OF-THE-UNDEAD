@@ -1,30 +1,11 @@
-"""Screen 4: Side-by-Side BFS & DFS Algorithm Visualization Mode."""
+"""Screen 4: Dark-Corridor Side-by-Side BFS & DFS Algorithm Visualizer."""
 
-import time
+import math
+import random
 from typing import List, Optional, Tuple
 import pygame
 
-from game.config import (
-    BG_PANEL,
-    BG_PRIMARY,
-    BG_SECONDARY,
-    BORDER_DARK,
-    MUTED_GREY,
-    NEON_GREEN,
-    SCREEN_HEIGHT,
-    SCREEN_WIDTH,
-    TILE_WALL,
-    TOXIC_PURPLE,
-    VIS_EXPLORING_ORANGE,
-    VIS_FLOOR_DARK,
-    VIS_PATH_GREEN,
-    VIS_START_BLUE,
-    VIS_TARGET_YELLOW,
-    VIS_VISITED_RED,
-    VIS_WALL_BLACK,
-    WHITE,
-)
-from game.graphics.theme import NeonButton, draw_badge, draw_panel, draw_top_chrome
+from game.config import SCREEN_HEIGHT, SCREEN_WIDTH, TILE_WALL
 from game.maze.generator import MazeData, generate_maze
 from game.maze.pathfinding import (
     SearchStep,
@@ -34,10 +15,154 @@ from game.maze.pathfinding import (
     run_dfs,
 )
 from game.screens.base import BaseScreen, ScreenContext
+from game.screens.menu_scene import (
+    Fog,
+    MENU_AMBER_CORE,
+    MENU_AMBER_WARM,
+    MENU_BG_BASE,
+    MENU_BLOOD_RED,
+    MENU_OFF_WHITE,
+    _clamp,
+    _ease_out_cubic,
+    _load_serif_font,
+)
+
+# Dark horror lab palette (cohesive with Main Menu & How to Play)
+_COOL_BLUE: Tuple[int, int, int] = (96, 168, 228)
+_SLATE_MUTED: Tuple[int, int, int] = (172, 178, 188)
+_GLASS_BG: Tuple[int, int, int] = (10, 14, 21)
+_GLASS_BORDER: Tuple[int, int, int] = (36, 46, 62)
+
+# Tasteful horror-tuned semantic cell colors for the 6-state legend
+_CELL_START_BLUE: Tuple[int, int, int] = (64, 132, 208)      # Blue: Zombie Start
+_CELL_TARGET_YELLOW: Tuple[int, int, int] = (232, 194, 78)   # Yellow: Player Target
+_CELL_VISITED_RED: Tuple[int, int, int] = (132, 34, 42)      # Red: Visited Nodes
+_CELL_EXPLORING_ORANGE: Tuple[int, int, int] = (236, 148, 48)# Orange: Currently Exploring
+_CELL_PATH_GREEN: Tuple[int, int, int] = (72, 196, 118)      # Green: Final Path
+_CELL_WALL_BLACK: Tuple[int, int, int] = (5, 7, 11)          # Black: Walls
+_CELL_FLOOR_DARK: Tuple[int, int, int] = (24, 32, 44)        # Unvisited corridor
+
+
+def _load_sans(size: int, bold: bool = False) -> pygame.font.Font:
+    for name in ("segoeui", "arial", "calibri", "georgia"):
+        path = pygame.font.match_font(name, bold=bold)
+        if path:
+            return pygame.font.Font(path, size)
+    return pygame.font.SysFont("arial", size, bold=bold)
+
+
+def _load_mono(size: int, bold: bool = False) -> pygame.font.Font:
+    for name in ("consolas", "lucidaconsole", "couriernew"):
+        path = pygame.font.match_font(name, bold=bold)
+        if path:
+            return pygame.font.Font(path, size)
+    return pygame.font.SysFont("consolas", size, bold=bold)
+
+
+def _blit_crisp(
+    surface: pygame.Surface,
+    surf: pygame.Surface,
+    pos: Tuple[int, int],
+    fade: float,
+) -> None:
+    if fade >= 0.99:
+        surface.blit(surf, pos)
+    elif fade > 0.02:
+        copy = surf.copy()
+        copy.set_alpha(int(255 * fade))
+        surface.blit(copy, pos)
+
+
+class _TextActionBar:
+    """Clean borderless horror-style action controls along the bottom of the screen."""
+
+    def __init__(self, actions: List[Tuple[str, str, int]]) -> None:
+        # (action_id, label, x)
+        self.actions = actions
+        self.labels = {aid: lbl for aid, lbl, _ in actions}
+        self.hovered_id: Optional[str] = None
+        self.primary_id: str = "START"
+        self._font = _load_serif_font(22, bold=False)
+        self._font_bold = _load_serif_font(23, bold=True)
+        self._weights = {aid: 0.0 for aid, _, _ in actions}
+        self._rects: dict[str, pygame.Rect] = {}
+        self._rebuild_rects()
+
+    def _rebuild_rects(self) -> None:
+        y = SCREEN_HEIGHT - 64
+        for aid, _, x in self.actions:
+            lbl = self.labels[aid]
+            w, h = self._font_bold.size(lbl)
+            self._rects[aid] = pygame.Rect(x - 8, y - 6, max(78, w + 24), h + 16)
+
+    def set_label(self, aid: str, label: str) -> None:
+        self.labels[aid] = label
+        self._rebuild_rects()
+
+    def update(self, dt: float, mouse_pos: Tuple[int, int], ctx: ScreenContext) -> None:
+        prev = self.hovered_id
+        self.hovered_id = None
+        for aid, rect in self._rects.items():
+            if rect.collidepoint(mouse_pos):
+                self.hovered_id = aid
+                break
+        if self.hovered_id is not None and self.hovered_id != prev:
+            ctx.sound.play("menu_move")
+
+        rate = min(1.0, dt * 11.0)
+        for aid in self._weights:
+            target = 1.0 if (aid == self.hovered_id or aid == self.primary_id) else 0.0
+            self._weights[aid] += (target - self._weights[aid]) * rate
+
+    def hit_test(self, event: pygame.event.Event) -> Optional[str]:
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            for aid, rect in self._rects.items():
+                if rect.collidepoint(event.pos):
+                    return aid
+        return None
+
+    def draw(self, surface: pygame.Surface, fade: float, playing: bool) -> None:
+        y = SCREEN_HEIGHT - 64
+        for aid, _, x in self.actions:
+            lbl = self.labels[aid]
+            w = self._weights[aid]
+            is_hover = aid == self.hovered_id
+            is_primary = aid == "START"
+
+            base_col = (146, 152, 164)
+            lit_col = MENU_AMBER_WARM if (is_primary and playing) else MENU_OFF_WHITE
+            r = int(base_col[0] + (lit_col[0] - base_col[0]) * w)
+            g = int(base_col[1] + (lit_col[1] - base_col[1]) * w)
+            b = int(base_col[2] + (lit_col[2] - base_col[2]) * w)
+
+            font = self._font_bold if (is_hover or is_primary) else self._font
+            txt = font.render(lbl, True, (r, g, b))
+            shift_y = -2 if is_hover else 0
+            _blit_crisp(surface, txt, (x, y + shift_y), fade)
+
+            if is_hover or is_primary:
+                line_col = MENU_AMBER_WARM if is_primary else MENU_BLOOD_RED
+                line_w = int(txt.get_width() * (0.65 + 0.35 * w))
+                line_surf = pygame.Surface((max(2, line_w + 4), 4), pygame.SRCALPHA)
+                pygame.draw.line(
+                    line_surf,
+                    (*line_col, int((230 if is_hover else 170) * fade)),
+                    (0, 2),
+                    (line_w, 2),
+                    2,
+                )
+                surface.blit(line_surf, (x, y + txt.get_height() + 4 + shift_y))
 
 
 class AlgorithmVisualizerScreen(BaseScreen):
-    """Dedicated CS algorithm demonstration comparing BFS and DFS side by side."""
+    """Dark-corridor side-by-side BFS vs DFS pathfinding visualizer."""
+
+    MARGIN: int = 48
+    SPEED_LEVELS: List[Tuple[str, float]] = [
+        ("Speed: Slow", 0.14),
+        ("Speed: Normal", 0.06),
+        ("Speed: Fast", 0.022),
+    ]
 
     def __init__(self) -> None:
         self.maze: Optional[MazeData] = None
@@ -51,44 +176,83 @@ class AlgorithmVisualizerScreen(BaseScreen):
         self.step_idx: int = 0
         self.playing: bool = False
         self.step_timer: float = 0.0
-        self.step_interval: float = 0.06
+        self.speed_idx: int = 1
+        self.step_interval: float = self.SPEED_LEVELS[1][1]
         self.return_screen: str = "ALGORITHM_LAB"
+        self.fade_time: float = 0.0
+        self.anim_time: float = 0.0
 
-        # Bottom interactive controls
-        self.btn_start = NeonButton(
-            pygame.Rect(42, 828, 240, 48),
-            "START VISUALIZATION",
-            accent=NEON_GREEN,
-            filled=True,
+        self.fog = Fog(seed=61)
+        self._font_title = _load_serif_font(42, bold=True)
+        self._font_title_shadow = _load_serif_font(42, bold=True)
+        self._font_sub = _load_sans(16, bold=False)
+        self._font_sec = _load_serif_font(23, bold=True)
+        self._font_label = _load_sans(13, bold=True)
+        self._font_val = _load_mono(17, bold=True)
+        self._font_micro = _load_sans(13, bold=True)
+
+        self._backdrop = self._build_corridor_backdrop()
+        self._vignette = self._build_vignette()
+
+        self.action_bar = _TextActionBar(
+            [
+                ("START", "Start Visualization", self.MARGIN),
+                ("STEP", "Step Forward", 292),
+                ("RESET", "Reset", 450),
+                ("NEW_MAZE", "New Maze", 538),
+                ("SPEED", "Speed: Normal", 672),
+                ("BACK", "Back", SCREEN_WIDTH - self.MARGIN - 58),
+            ]
         )
-        self.btn_step = NeonButton(
-            pygame.Rect(298, 828, 195, 48),
-            "STEP FORWARD",
-            accent=VIS_EXPLORING_ORANGE,
-        )
-        self.btn_reset = NeonButton(
-            pygame.Rect(509, 828, 145, 48),
-            "RESET",
-            accent=TOXIC_PURPLE,
-        )
-        self.btn_new_maze = NeonButton(
-            pygame.Rect(670, 828, 175, 48),
-            "NEW MAZE",
-            accent=VIS_START_BLUE,
-        )
-        self.btn_back = NeonButton(
-            pygame.Rect(1254, 828, 144, 48),
-            "BACK",
-            accent=MUTED_GREY,
-        )
-        self.buttons = [self.btn_start, self.btn_step, self.btn_reset, self.btn_new_maze, self.btn_back]
 
         self._generate_new_case()
+
+    def _build_corridor_backdrop(self) -> pygame.Surface:
+        surf = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
+        surf.fill(MENU_BG_BASE)
+        vx, vy = 720, 380
+
+        pygame.draw.polygon(surf, (5, 7, 12), [(0, 0), (SCREEN_WIDTH, 0), (vx + 70, vy - 60), (vx - 70, vy - 60)])
+        pygame.draw.polygon(
+            surf,
+            (9, 13, 20),
+            [(0, SCREEN_HEIGHT), (SCREEN_WIDTH, SCREEN_HEIGHT), (vx + 70, vy + 75), (vx - 70, vy + 75)],
+        )
+        pygame.draw.polygon(surf, (11, 16, 24), [(0, 0), (vx - 70, vy - 60), (vx - 70, vy + 75), (0, SCREEN_HEIGHT)])
+        pygame.draw.polygon(
+            surf,
+            (11, 16, 24),
+            [(SCREEN_WIDTH, 0), (vx + 70, vy - 60), (vx + 70, vy + 75), (SCREEN_WIDTH, SCREEN_HEIGHT)],
+        )
+
+        for t in (0.18, 0.40, 0.62, 0.82):
+            lx = int((vx - 70) * t)
+            rx = int(SCREEN_WIDTH + ((vx + 70) - SCREEN_WIDTH) * t)
+            ty = int((vy - 60) * t)
+            by = int(SCREEN_HEIGHT + ((vy + 75) - SCREEN_HEIGHT) * t)
+            pygame.draw.line(surf, (18, 24, 35), (lx, ty), (lx, by), 1)
+            pygame.draw.line(surf, (18, 24, 35), (rx, ty), (rx, by), 1)
+
+        veil = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        veil.fill((4, 6, 10, 165))
+        surf.blit(veil, (0, 0))
+        return surf
+
+    def _build_vignette(self) -> pygame.Surface:
+        vig = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        for i in range(10):
+            pad = i * 28
+            alpha = int(172 * (1.0 - i / 10.0) ** 1.8)
+            rect = pygame.Rect(pad, pad, SCREEN_WIDTH - pad * 2, SCREEN_HEIGHT - pad * 2)
+            if rect.width > 40 and rect.height > 40:
+                pygame.draw.rect(vig, (2, 3, 6, alpha), rect, width=32)
+        return vig
 
     def on_enter(self, ctx: ScreenContext) -> None:
         self.playing = False
         self.step_idx = 0
-        self.btn_start.text = "START VISUALIZATION"
+        self.fade_time = 0.0
+        self.action_bar.set_label("START", "Start Visualization")
 
     def _generate_new_case(self) -> None:
         """Generate a braided maze where BFS and DFS visibly diverge."""
@@ -106,75 +270,89 @@ class AlgorithmVisualizerScreen(BaseScreen):
         self.start = best_maze.zombie_spawns[0]
         self.goal = best_maze.player_spawn
 
-        t0 = time.perf_counter()
         self.bfs_steps = list(iter_bfs_steps(best_maze.grid, self.start, self.goal))
         self.bfs_time_ms = run_bfs(best_maze.grid, self.start, self.goal).execution_time_ms
         self.dfs_steps = list(iter_dfs_steps(best_maze.grid, self.start, self.goal))
         self.dfs_time_ms = run_dfs(best_maze.grid, self.start, self.goal).execution_time_ms
-        _ = t0
 
         self.step_idx = 0
         self.playing = False
-        self.btn_start.text = "START VISUALIZATION"
+        self.action_bar.set_label("START", "Start Visualization")
 
     def _max_steps(self) -> int:
         return max(len(self.bfs_steps), len(self.dfs_steps)) - 1
 
-    def handle_event(self, event: pygame.event.Event, ctx: ScreenContext) -> Optional[str]:
-        if self.btn_start.is_clicked(event):
-            ctx.sound.play("ui_click")
-            if self.step_idx >= self._max_steps():
-                self.step_idx = 0
-            self.playing = not self.playing
-            self.btn_start.text = "PAUSE VISUALIZATION" if self.playing else "START VISUALIZATION"
-            return None
+    def _toggle_play(self) -> None:
+        if self.step_idx >= self._max_steps():
+            self.step_idx = 0
+        self.playing = not self.playing
+        self.action_bar.set_label("START", "Pause Visualization" if self.playing else "Start Visualization")
 
-        if self.btn_step.is_clicked(event):
+    def _cycle_speed(self) -> None:
+        self.speed_idx = (self.speed_idx + 1) % len(self.SPEED_LEVELS)
+        label, interval = self.SPEED_LEVELS[self.speed_idx]
+        self.step_interval = interval
+        self.action_bar.set_label("SPEED", label)
+
+    def handle_event(self, event: pygame.event.Event, ctx: ScreenContext) -> Optional[str]:
+        clicked = self.action_bar.hit_test(event)
+        if clicked == "START":
+            ctx.sound.play("flashlight_click")
+            self._toggle_play()
+            return None
+        if clicked == "STEP":
             ctx.sound.play("step")
             self.playing = False
-            self.btn_start.text = "START VISUALIZATION"
+            self.action_bar.set_label("START", "Start Visualization")
             if self.step_idx < self._max_steps():
                 self.step_idx += 1
             return None
-
-        if self.btn_reset.is_clicked(event):
-            ctx.sound.play("ui_click")
+        if clicked == "RESET":
+            ctx.sound.play("menu_move")
             self.playing = False
             self.step_idx = 0
-            self.btn_start.text = "START VISUALIZATION"
+            self.action_bar.set_label("START", "Start Visualization")
             return None
-
-        if self.btn_new_maze.is_clicked(event):
-            ctx.sound.play("ui_click")
+        if clicked == "NEW_MAZE":
+            ctx.sound.play("flashlight_click")
             self._generate_new_case()
             return None
-
-        if self.btn_back.is_clicked(event):
-            ctx.sound.play("ui_click")
+        if clicked == "SPEED":
+            ctx.sound.play("menu_move")
+            self._cycle_speed()
+            return None
+        if clicked == "BACK":
+            ctx.sound.play("menu_move")
             return self.return_screen
 
         if event.type == pygame.KEYDOWN:
             if event.key == pygame.K_ESCAPE:
+                ctx.sound.play("menu_move")
                 return self.return_screen
             if event.key == pygame.K_SPACE:
-                self.playing = not self.playing
-                self.btn_start.text = "PAUSE VISUALIZATION" if self.playing else "START VISUALIZATION"
+                ctx.sound.play("flashlight_click")
+                self._toggle_play()
             elif event.key == pygame.K_RIGHT:
                 self.playing = False
-                self.btn_start.text = "START VISUALIZATION"
+                self.action_bar.set_label("START", "Start Visualization")
                 if self.step_idx < self._max_steps():
                     self.step_idx += 1
                     ctx.sound.play("step")
             elif event.key == pygame.K_r:
+                ctx.sound.play("menu_move")
                 self.playing = False
                 self.step_idx = 0
-                self.btn_start.text = "START VISUALIZATION"
+                self.action_bar.set_label("START", "Start Visualization")
+            elif event.key == pygame.K_n:
+                ctx.sound.play("flashlight_click")
+                self._generate_new_case()
         return None
 
     def update(self, dt: float, mouse_pos: tuple[int, int], ctx: ScreenContext) -> Optional[str]:
-        for btn in self.buttons:
-            if btn.update(mouse_pos):
-                ctx.sound.play("ui_hover")
+        self.anim_time += dt
+        self.fade_time += dt
+        self.fog.update(dt)
+        self.action_bar.update(dt, mouse_pos, ctx)
 
         if self.playing:
             self.step_timer += dt
@@ -184,48 +362,60 @@ class AlgorithmVisualizerScreen(BaseScreen):
                     self.step_idx += 1
                 else:
                     self.playing = False
-                    self.btn_start.text = "RESTART VISUALIZATION"
+                    self.action_bar.set_label("START", "Replay Visualization")
         return None
 
-    def _draw_algo_pane(
+    def _draw_algo_chamber(
         self,
         surface: pygame.Surface,
         rect: pygame.Rect,
         title: str,
-        badge_text: str,
+        subtitle: str,
         accent: Tuple[int, int, int],
         steps: List[SearchStep],
         exec_ms: float,
-        ctx: ScreenContext,
+        fade: float,
     ) -> None:
-        fonts = ctx.fonts
         assert self.maze is not None
-        draw_panel(surface, rect, border_color=accent, bg_color=BG_SECONDARY, corner_cut=10)
-
         step = steps[min(self.step_idx, len(steps) - 1)]
-        draw_badge(surface, (rect.x + 20, rect.y + 16), badge_text, fonts.micro, accent)
-        surface.blit(fonts.h2.render(title, True, WHITE), (rect.x + 20, rect.y + 52))
 
-        # Telemetry metrics row inside each pane
+        # Smoked-glass chamber (no bright neon border)
+        plate = pygame.Surface((rect.width, rect.height), pygame.SRCALPHA)
+        pygame.draw.rect(plate, (*_GLASS_BG, int(195 * fade)), plate.get_rect(), border_radius=8)
+        pygame.draw.rect(plate, (*_GLASS_BORDER, int(185 * fade)), plate.get_rect(), width=1, border_radius=8)
+        pygame.draw.rect(plate, (*accent, int(195 * fade)), pygame.Rect(0, 18, 3, 52), border_radius=2)
+        surface.blit(plate, rect.topleft)
+
+        # Header
+        t_surf = self._font_sec.render(title, True, MENU_OFF_WHITE)
+        s_surf = self._font_sub.render(subtitle, True, accent)
+        _blit_crisp(surface, t_surf, (rect.x + 22, rect.y + 16), fade)
+        _blit_crisp(surface, s_surf, (rect.x + 22, rect.y + 46), fade)
+
+        # Telemetry metrics row
         path_len = max(0, len(step.path) - 1) if step.path else 0
-        metrics_rect = pygame.Rect(rect.x + 20, rect.y + 92, rect.width - 40, 56)
-        pygame.draw.rect(surface, BG_PANEL, metrics_rect, border_radius=4)
-        pygame.draw.rect(surface, BORDER_DARK, metrics_rect, width=1, border_radius=4)
+        m_rect = pygame.Rect(rect.x + 22, rect.y + 82, rect.width - 44, 54)
+        m_bg = pygame.Surface((m_rect.width, m_rect.height), pygame.SRCALPHA)
+        pygame.draw.rect(m_bg, (14, 19, 28, int(210 * fade)), m_bg.get_rect(), border_radius=6)
+        pygame.draw.rect(m_bg, (*_GLASS_BORDER, int(160 * fade)), m_bg.get_rect(), width=1, border_radius=6)
+        surface.blit(m_bg, m_rect.topleft)
 
         cols_info = [
-            ("NODES EXPLORED", f"{len(step.visited):03d}", WHITE),
-            ("PATH LENGTH", f"{path_len:02d} TILES" if step.done else "...", accent),
-            ("EXECUTION TIME", f"{exec_ms:.3f} ms", WHITE),
-            ("STATUS", "PATH FOUND" if step.found else "EXPLORING", NEON_GREEN if step.found else VIS_EXPLORING_ORANGE),
+            ("Nodes Explored", f"{len(step.visited):03d}", MENU_OFF_WHITE),
+            ("Path Length", f"{path_len:02d} tiles" if step.done else "...", accent),
+            ("Time", f"{exec_ms:.3f} ms", MENU_OFF_WHITE),
+            ("Status", "Path Found" if step.found else "Searching", _CELL_PATH_GREEN if step.found else MENU_AMBER_WARM),
         ]
-        col_w = metrics_rect.width // 4
+        col_w = m_rect.width // 4
         for idx, (lbl, val, col) in enumerate(cols_info):
-            cx = metrics_rect.x + idx * col_w + 14
-            surface.blit(fonts.micro.render(lbl, True, MUTED_GREY), (cx, metrics_rect.y + 8))
-            surface.blit(fonts.mono_bold.render(val, True, col), (cx, metrics_rect.y + 28))
+            cx = m_rect.x + idx * col_w + 14
+            ls = self._font_label.render(lbl, True, (142, 148, 160))
+            vs = self._font_val.render(val, True, col)
+            _blit_crisp(surface, ls, (cx, m_rect.y + 7), fade)
+            _blit_crisp(surface, vs, (cx, m_rect.y + 26), fade)
 
-        # Grid maze rendering
-        grid_box = pygame.Rect(rect.x + 20, rect.y + 162, rect.width - 40, rect.height - 182)
+        # Maze grid
+        grid_box = pygame.Rect(rect.x + 22, rect.y + 148, rect.width - 44, rect.height - 166)
         tile = min(grid_box.width // self.maze.cols, grid_box.height // self.maze.rows)
         ox = grid_box.x + (grid_box.width - tile * self.maze.cols) // 2
         oy = grid_box.y + (grid_box.height - tile * self.maze.rows) // 2
@@ -235,92 +425,108 @@ class AlgorithmVisualizerScreen(BaseScreen):
             for c in range(self.maze.cols):
                 cell = (c, r)
                 cr = pygame.Rect(ox + c * tile + 1, oy + r * tile + 1, tile - 2, tile - 2)
-                if self.maze.grid[r][c] == TILE_WALL:
-                    col = VIS_WALL_BLACK
+                is_wall = self.maze.grid[r][c] == TILE_WALL
+                if is_wall:
+                    col = _CELL_WALL_BLACK
                 elif cell == self.start:
-                    col = VIS_START_BLUE
+                    col = _CELL_START_BLUE
                 elif cell == self.goal:
-                    col = VIS_TARGET_YELLOW
+                    col = _CELL_TARGET_YELLOW
                 elif cell in path_set:
-                    col = VIS_PATH_GREEN
+                    col = _CELL_PATH_GREEN
                 elif cell in step.exploring:
-                    col = VIS_EXPLORING_ORANGE
+                    col = _CELL_EXPLORING_ORANGE
                 elif cell in step.visited:
-                    col = VIS_VISITED_RED
+                    col = _CELL_VISITED_RED
                 else:
-                    col = VIS_FLOOR_DARK
+                    col = _CELL_FLOOR_DARK
 
                 pygame.draw.rect(surface, col, cr, border_radius=3)
 
-                if cell == self.start:
-                    lbl = fonts.micro.render("Z", True, WHITE)
-                    surface.blit(lbl, lbl.get_rect(center=cr.center))
-                elif cell == self.goal:
-                    lbl = fonts.micro.render("P", True, BG_PRIMARY)
-                    surface.blit(lbl, lbl.get_rect(center=cr.center))
+        # Draw connecting line along final path BEFORE Z/P labels so letters stay crisp
+        if len(step.path) >= 2:
+            pts = [(ox + c * tile + tile // 2, oy + r * tile + tile // 2) for c, r in step.path]
+            pygame.draw.lines(surface, (235, 245, 235), False, pts, 2)
+
+        for pos, tag, tcol in ((self.start, "Z", MENU_OFF_WHITE), (self.goal, "P", MENU_BG_BASE)):
+            c, r = pos
+            cr = pygame.Rect(ox + c * tile + 1, oy + r * tile + 1, tile - 2, tile - 2)
+            bg_m = _CELL_START_BLUE if pos == self.start else _CELL_TARGET_YELLOW
+            pygame.draw.rect(surface, bg_m, cr, border_radius=3)
+            lbl = self._font_micro.render(tag, True, tcol)
+            _blit_crisp(surface, lbl, lbl.get_rect(center=cr.center).topleft, fade)
 
     def draw(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
-        fonts = ctx.fonts
-        surface.fill(BG_PRIMARY)
-        draw_top_chrome(
-            surface,
-            fonts,
-            "ALGORITHM VISUALIZATION MODE // SIDE-BY-SIDE BFS vs DFS",
-            ctx.settings.sound_enabled,
-        )
+        fade = _ease_out_cubic(_clamp(self.fade_time / 0.35))
 
-        # Header + Color Legend Bar
-        surface.blit(fonts.h2.render("BFS vs DFS PATHFINDING LAB", True, WHITE), (42, 56))
-        surface.blit(
-            fonts.small.render(
-                f"Identical braided maze · Start (Zombie): {self.start} · Target (Player): {self.goal} · Step {self.step_idx}/{self._max_steps()}",
-                True,
-                MUTED_GREY,
-            ),
-            (42, 88),
-        )
+        surface.blit(self._backdrop, (0, 0))
+        self.fog.draw(surface, visibility=0.65 * fade)
+        surface.blit(self._vignette, (0, 0))
 
-        # Exact 6-color legend required by Screen 4
+        # Top title + subtitle
+        t_main = self._font_title.render("Pathfinding Lab", True, MENU_OFF_WHITE)
+        t_shad = self._font_title_shadow.render("Pathfinding Lab", True, (92, 16, 20))
+        _blit_crisp(surface, t_shad, (self.MARGIN + 2, 31), fade)
+        _blit_crisp(surface, t_main, (self.MARGIN, 28), fade)
+
+        sub_txt = (
+            f"Same braided maze  ·  Zombie {self.start} -> Player {self.goal}"
+            f"  ·  Step {self.step_idx}/{self._max_steps()}"
+        )
+        sub_surf = self._font_sub.render(sub_txt, True, _SLATE_MUTED)
+        _blit_crisp(surface, sub_surf, (self.MARGIN, 84), fade)
+
+        # Clean 6-color legend along top-right
         legend_items = [
-            (VIS_START_BLUE, "START (ZOMBIE)"),
-            (VIS_TARGET_YELLOW, "TARGET (PLAYER)"),
-            (VIS_VISITED_RED, "VISITED NODES"),
-            (VIS_EXPLORING_ORANGE, "EXPLORING"),
-            (VIS_PATH_GREEN, "FINAL PATH"),
-            (VIS_WALL_BLACK, "WALLS"),
+            (_CELL_START_BLUE, "Start (Z)"),
+            (_CELL_TARGET_YELLOW, "Target (P)"),
+            (_CELL_VISITED_RED, "Visited"),
+            (_CELL_EXPLORING_ORANGE, "Exploring"),
+            (_CELL_PATH_GREEN, "Final Path"),
+            (_CELL_WALL_BLACK, "Wall"),
         ]
-        lx = 620
+        lx = 684
         for col, name in legend_items:
-            swatch = pygame.Rect(lx, 68, 16, 16)
+            swatch = pygame.Rect(lx, 56, 14, 14)
             pygame.draw.rect(surface, col, swatch, border_radius=3)
-            pygame.draw.rect(surface, BORDER_DARK, swatch, width=1, border_radius=3)
-            t = fonts.micro.render(name, True, WHITE)
-            surface.blit(t, (lx + 22, 69))
-            lx += t.get_width() + 40
+            pygame.draw.rect(surface, (62, 74, 92), swatch, width=1, border_radius=3)
+            t = self._font_micro.render(name, True, _SLATE_MUTED)
+            _blit_crisp(surface, t, (lx + 20, 54), fade)
+            lx += t.get_width() + 36
 
-        # Side-by-side BFS & DFS grids
-        left_pane = pygame.Rect(42, 120, 666, 690)
-        right_pane = pygame.Rect(732, 120, 666, 690)
-        self._draw_algo_pane(
+        # Side-by-side BFS & DFS chambers
+        chamber_y = 122
+        chamber_h = 680
+        chamber_w = (SCREEN_WIDTH - self.MARGIN * 2 - 28) // 2
+        left_rect = pygame.Rect(self.MARGIN, chamber_y, chamber_w, chamber_h)
+        right_rect = pygame.Rect(self.MARGIN + chamber_w + 28, chamber_y, chamber_w, chamber_h)
+
+        self._draw_algo_chamber(
             surface,
-            left_pane,
-            "BREADTH-FIRST SEARCH (BFS)",
-            "FIFO QUEUE // SHORTEST PATH",
-            NEON_GREEN,
+            left_rect,
+            "Breadth-First Search (BFS)",
+            "FIFO Queue  ·  Wavefront Shortest Path",
+            MENU_AMBER_WARM,
             self.bfs_steps,
             self.bfs_time_ms,
-            ctx,
+            fade,
         )
-        self._draw_algo_pane(
+        self._draw_algo_chamber(
             surface,
-            right_pane,
-            "DEPTH-FIRST SEARCH (DFS)",
-            "LIFO STACK // DEEP EXPLORATION",
-            TOXIC_PURPLE,
+            right_rect,
+            "Depth-First Search (DFS)",
+            "LIFO Stack  ·  Deep Branch Exploration",
+            _COOL_BLUE,
             self.dfs_steps,
             self.dfs_time_ms,
-            ctx,
+            fade,
         )
 
-        for btn in self.buttons:
-            btn.draw(surface, fonts)
+        # Bottom borderless horror controls + clean non-overlapping shortcut hint
+        self.action_bar.draw(surface, fade, self.playing)
+        hint = self._font_micro.render(
+            "Space Play  ·  Right Step  ·  R Reset  ·  N Maze",
+            True,
+            (132, 138, 148),
+        )
+        _blit_crisp(surface, hint, (SCREEN_WIDTH - self.MARGIN - hint.get_width() - 108, SCREEN_HEIGHT - 60), fade)
