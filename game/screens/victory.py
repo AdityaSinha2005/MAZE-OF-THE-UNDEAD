@@ -1,121 +1,216 @@
-"""Screen 7: Glowing Neon-Green Victory Screen."""
+"""Screen 7: Warm-Amber Dark-Horror Victory Screen ("Maze Escaped!")."""
 
 import math
-from typing import Optional
+from typing import List, Optional, Tuple
 import pygame
 
-from game.config import (
-    BG_PANEL,
-    BG_PRIMARY,
-    BG_SECONDARY,
-    BORDER_DARK,
-    CRYSTAL_CYAN,
-    MUTED_GREY,
-    NEON_GREEN,
-    SCREEN_HEIGHT,
-    SCREEN_WIDTH,
-    WHITE,
-)
-from game.graphics.theme import NeonButton, draw_badge, draw_panel, draw_top_chrome
+from game.config import SCREEN_HEIGHT, SCREEN_WIDTH
 from game.screens.base import BaseScreen, ScreenContext
+from game.screens.menu_scene import (
+    Fog,
+    MENU_AMBER_CORE,
+    MENU_AMBER_WARM,
+    MENU_BG_BASE,
+    MENU_BLOOD_RED,
+    MENU_DIM_TEXT,
+    MENU_OFF_WHITE,
+    _clamp,
+    _ease_out_cubic,
+    _load_serif_font,
+)
+
+_SLATE_MUTED: Tuple[int, int, int] = (168, 174, 184)
+_GLASS_BG: Tuple[int, int, int] = (11, 15, 20)
+_GLASS_BORDER: Tuple[int, int, int] = (54, 48, 38)
+
+
+def _load_sans(size: int, bold: bool = False) -> pygame.font.Font:
+    for name in ("segoeui", "arial", "calibri", "georgia"):
+        path = pygame.font.match_font(name, bold=bold)
+        if path:
+            return pygame.font.Font(path, size)
+    return pygame.font.SysFont("arial", size, bold=bold)
+
+
+def _load_mono(size: int, bold: bool = False) -> pygame.font.Font:
+    for name in ("consolas", "lucidaconsole", "couriernew"):
+        path = pygame.font.match_font(name, bold=bold)
+        if path:
+            return pygame.font.Font(path, size)
+    return pygame.font.SysFont("consolas", size, bold=bold)
 
 
 class VictoryScreen(BaseScreen):
     """Displayed upon clearing Level 3 and escaping the maze."""
 
+    MARGIN: int = 84
+
     def __init__(self) -> None:
         self.anim_time: float = 0.0
-        self.btn_restart = NeonButton(
-            pygame.Rect(110, 650, 240, 56),
-            "RESTART",
-            accent=NEON_GREEN,
-            filled=True,
-        )
-        self.btn_menu = NeonButton(
-            pygame.Rect(370, 650, 260, 56),
-            "MAIN MENU",
-            accent=MUTED_GREY,
-        )
+        self.fade_time: float = 0.0
+        self.selected_idx: int = 0
+        self.items: List[Tuple[str, str, int]] = [
+            ("Restart", "START_NEW_RUN", self.MARGIN),
+            ("Main Menu", "MAIN_MENU", self.MARGIN + 185),
+        ]
+
+        self.fog = Fog(seed=83)
+        self._font_hero = _load_serif_font(56, bold=True)
+        self._font_h2 = _load_serif_font(28, bold=True)
+        self._font_sub = _load_sans(18, bold=False)
+        self._font_label = _load_sans(13, bold=True)
+        self._font_val = _load_mono(22, bold=True)
+        self._font_nav = _load_serif_font(25, bold=False)
+        self._font_nav_active = _load_serif_font(26, bold=True)
+
+        self._weights: List[float] = [1.0, 0.0]
+        self._hit_rects: List[pygame.Rect] = [
+            pygame.Rect(x - 10, 668 - 6, 170, 44) for _, _, x in self.items
+        ]
+        self._vignette = self._build_vignette()
+
+    def on_enter(self, ctx: ScreenContext) -> None:
+        self.fade_time = 0.0
+        self.selected_idx = 0
+        self._weights = [1.0, 0.0]
+
+    def _build_vignette(self) -> pygame.Surface:
+        vig = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        for i in range(10):
+            pad = i * 28
+            alpha = int(165 * (1.0 - i / 10.0) ** 1.8)
+            rect = pygame.Rect(pad, pad, SCREEN_WIDTH - pad * 2, SCREEN_HEIGHT - pad * 2)
+            if rect.width > 40 and rect.height > 40:
+                pygame.draw.rect(vig, (3, 4, 7, alpha), rect, width=32)
+        return vig
 
     def handle_event(self, event: pygame.event.Event, ctx: ScreenContext) -> Optional[str]:
-        if self.btn_restart.is_clicked(event):
-            ctx.sound.play("ui_click")
-            return "START_NEW_RUN"
-        if self.btn_menu.is_clicked(event):
-            ctx.sound.play("ui_click")
-            return "MAIN_MENU"
         if event.type == pygame.KEYDOWN:
-            if event.key == pygame.K_RETURN:
-                return "START_NEW_RUN"
+            if event.key in (pygame.K_LEFT, pygame.K_a, pygame.K_RIGHT, pygame.K_d, pygame.K_TAB):
+                self.selected_idx = 1 - self.selected_idx
+                ctx.sound.play("menu_move")
+                return None
+            if event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                ctx.sound.play("flashlight_click")
+                return self.items[self.selected_idx][1]
             if event.key == pygame.K_ESCAPE:
+                ctx.sound.play("menu_move")
                 return "MAIN_MENU"
+
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            for idx, rect in enumerate(self._hit_rects):
+                if rect.collidepoint(event.pos):
+                    ctx.sound.play("flashlight_click")
+                    return self.items[idx][1]
         return None
 
     def update(self, dt: float, mouse_pos: tuple[int, int], ctx: ScreenContext) -> Optional[str]:
         self.anim_time += dt
-        if self.btn_restart.update(mouse_pos) or self.btn_menu.update(mouse_pos):
-            ctx.sound.play("ui_hover")
+        self.fade_time += dt
+        self.fog.update(dt)
+
+        for idx, rect in enumerate(self._hit_rects):
+            if rect.collidepoint(mouse_pos) and idx != self.selected_idx:
+                self.selected_idx = idx
+                ctx.sound.play("menu_move")
+                break
+
+        rate = min(1.0, dt * 11.0)
+        for i in range(len(self.items)):
+            target = 1.0 if i == self.selected_idx else 0.0
+            self._weights[i] += (target - self._weights[i]) * rate
         return None
 
-    def _draw_safe_zone_portal(self, surface: pygame.Surface, rect: pygame.Rect, fonts) -> None:
-        draw_panel(surface, rect, border_color=NEON_GREEN, bg_color=(10, 20, 14), glow=True)
-        cx, cy = rect.center
-        pulse = 0.5 + 0.5 * math.sin(self.anim_time * 3.0)
+    def _draw_open_exit_scene(self, surface: pygame.Surface, fade: float) -> None:
+        """Draw the heavy containment door standing wide open into warm daylight."""
+        cx, cy = 1070, 440
+        pulse = 0.5 + 0.5 * math.sin(self.anim_time * 2.4)
 
-        # Glowing circular radar aura
-        aura = pygame.Surface((420, 420), pygame.SRCALPHA)
-        pygame.draw.circle(aura, (*NEON_GREEN, int(22 + 18 * pulse)), (210, 210), 190)
-        pygame.draw.circle(aura, (*NEON_GREEN, 55), (210, 210), 140, width=2)
-        surface.blit(aura, (cx - 210, cy - 230))
+        # Warm sunrise/safe-zone glow spilling out across the dark floor
+        glow = pygame.Surface((620, 620), pygame.SRCALPHA)
+        for r_i in range(9):
+            rad = 290 - r_i * 28
+            a = int((6 + r_i * 4 + 4 * pulse) * fade)
+            pygame.draw.circle(glow, (*MENU_AMBER_WARM, a), (310, 310), rad)
+        surface.blit(glow, (cx - 310, cy - 330))
 
-        # Stylized open exit blast gate
-        gate = pygame.Rect(cx - 110, cy - 170, 220, 280)
-        pygame.draw.rect(surface, (12, 26, 17), gate, border_radius=8)
-        pygame.draw.rect(surface, NEON_GREEN, gate, width=3, border_radius=8)
-        for i in range(1, 5):
-            bx = gate.x + i * 44
-            pygame.draw.line(surface, (28, 92, 42), (bx, gate.y + 18), (bx, gate.bottom - 18), 2)
+        # Floor light trapezoid spilling forward
+        spill = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        pygame.draw.polygon(
+            spill,
+            (*MENU_AMBER_WARM, int(44 * fade)),
+            [(cx - 95, cy + 160), (cx + 95, cy + 160), (cx + 260, SCREEN_HEIGHT), (cx - 260, SCREEN_HEIGHT)],
+        )
+        surface.blit(spill, (0, 0))
 
-        pygame.draw.rect(surface, NEON_GREEN, pygame.Rect(cx - 125, gate.bottom + 8, 250, 10), border_radius=3)
-        tag = fonts.micro.render("EXIT // SAFE ZONE BREACHED", True, NEON_GREEN)
-        surface.blit(tag, tag.get_rect(center=(cx, rect.bottom - 42)))
+        # Door frame + warm open exit portal
+        frame = pygame.Rect(cx - 105, cy - 160, 210, 320)
+        pygame.draw.rect(surface, (28, 22, 16), frame, border_radius=4)
+        pygame.draw.rect(surface, MENU_AMBER_WARM, frame, width=2, border_radius=4)
+        portal = frame.inflate(-16, -16)
+        pygame.draw.rect(surface, (226, 178, 108), portal, border_radius=3)
+        pygame.draw.rect(surface, MENU_AMBER_CORE, portal.inflate(-18, -18), border_radius=2)
 
     def draw(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
-        fonts = ctx.fonts
-        surface.fill(BG_PRIMARY)
-        draw_top_chrome(surface, fonts, "RUN COMPLETE // VICTORY", ctx.settings.sound_enabled)
+        fade = _ease_out_cubic(_clamp(self.fade_time / 0.45))
 
-        self._draw_safe_zone_portal(surface, pygame.Rect(790, 110, 540, 660), fonts)
+        surface.fill(MENU_BG_BASE)
+        self._draw_open_exit_scene(surface, fade)
+        self.fog.draw(surface, visibility=0.65 * fade)
+        surface.blit(self._vignette, (0, 0))
 
-        draw_badge(surface, (110, 140), "EXIT GATE // BREACHED", fonts.micro, NEON_GREEN)
-        surface.blit(fonts.hero.render("MAZE ESCAPED!", True, NEON_GREEN), (110, 194))
-        surface.blit(fonts.h1.render("YOU SURVIVED THE UNDEAD", True, WHITE), (110, 276))
-        surface.blit(
-            fonts.body.render("All 3 quarantine sectors cleared. The undead pathfinders are behind you.", True, MUTED_GREY),
-            (110, 336),
+        t1 = self._font_hero.render("Maze Escaped!", True, MENU_AMBER_CORE)
+        t2 = self._font_h2.render("You Survived the Undead", True, MENU_OFF_WHITE)
+        surface.blit(t1, (self.MARGIN, 152))
+        surface.blit(t2, (self.MARGIN, 228))
+
+        sub = self._font_sub.render(
+            "All 3 quarantine sectors cleared. The darkness is behind you.",
+            True,
+            _SLATE_MUTED,
         )
+        surface.blit(sub, (self.MARGIN, 294))
 
-        # Run summary
-        summary = pygame.Rect(110, 408, 560, 200)
-        draw_panel(surface, summary, border_color=NEON_GREEN, bg_color=BG_SECONDARY)
-        surface.blit(fonts.micro.render("SURVIVAL TELEMETRY SUMMARY", True, NEON_GREEN), (136, 430))
+        # Smoked-glass Summary
+        summary = pygame.Rect(self.MARGIN, 378, 560, 224)
+        panel = pygame.Surface((summary.width, summary.height), pygame.SRCALPHA)
+        pygame.draw.rect(panel, (*_GLASS_BG, int(212 * fade)), panel.get_rect(), border_radius=8)
+        pygame.draw.rect(panel, (*_GLASS_BORDER, int(205 * fade)), panel.get_rect(), width=1, border_radius=8)
+        pygame.draw.rect(panel, (*MENU_AMBER_WARM, int(215 * fade)), pygame.Rect(0, 18, 3, summary.height - 36), border_radius=2)
+        surface.blit(panel, summary.topleft)
 
         mins = int(ctx.run_state.elapsed_time_sec) // 60
         secs = int(ctx.run_state.elapsed_time_sec) % 60
         cols = [
-            ("FINAL SCORE", f"{ctx.run_state.score:06d}", NEON_GREEN),
-            ("COMPLETION TIME", f"{mins:02d}:{secs:02d}", WHITE),
-            ("CRYSTALS COLLECTED", f"{ctx.run_state.total_crystals_collected}", CRYSTAL_CYAN),
-            ("PATHFINDER DEFEATED", f"{ctx.run_state.algorithm} · {ctx.run_state.difficulty}", WHITE),
+            ("Final Score", f"{ctx.run_state.score:06d}", MENU_AMBER_CORE),
+            ("Completion Time", f"{mins:02d}:{secs:02d}", MENU_OFF_WHITE),
+            ("Crystals Collected", f"{ctx.run_state.total_crystals_collected}", MENU_AMBER_WARM),
+            ("Pathfinder Outrun", f"{ctx.run_state.algorithm}  ·  {ctx.run_state.difficulty.title()}", MENU_OFF_WHITE),
         ]
         for idx, (lbl, val, col) in enumerate(cols):
-            bx = 136 + (idx % 2) * 265
-            by = 474 + (idx // 2) * 64
-            box = pygame.Rect(bx, by, 240, 52)
-            pygame.draw.rect(surface, BG_PANEL, box, border_radius=4)
-            pygame.draw.rect(surface, BORDER_DARK, box, width=1, border_radius=4)
-            surface.blit(fonts.micro.render(lbl, True, MUTED_GREY), (bx + 12, by + 6))
-            surface.blit(fonts.mono_bold.render(val, True, col), (bx + 12, by + 26))
+            bx = summary.x + 28 + (idx % 2) * 265
+            by = summary.y + 28 + (idx // 2) * 90
+            box = pygame.Rect(bx, by, 236, 72)
+            pygame.draw.rect(surface, (15, 19, 27), box, border_radius=6)
+            pygame.draw.rect(surface, (44, 48, 58), box, width=1, border_radius=6)
+            surface.blit(self._font_label.render(lbl, True, _SLATE_MUTED), (bx + 14, by + 12))
+            surface.blit(self._font_val.render(val, True, col), (bx + 14, by + 35))
 
-        self.btn_restart.draw(surface, fonts)
-        self.btn_menu.draw(surface, fonts)
+        for i, (label, _, x) in enumerate(self.items):
+            w = self._weights[i]
+            shift_x = int(10.0 * _ease_out_cubic(w))
+            r = int(MENU_DIM_TEXT[0] + (MENU_OFF_WHITE[0] - MENU_DIM_TEXT[0]) * w)
+            g = int(MENU_DIM_TEXT[1] + (MENU_OFF_WHITE[1] - MENU_DIM_TEXT[1]) * w)
+            b = int(MENU_DIM_TEXT[2] + (MENU_OFF_WHITE[2] - MENU_DIM_TEXT[2]) * w)
+            font = self._font_nav_active if w > 0.5 else self._font_nav
+            txt = font.render(label, True, (r, g, b))
+            surface.blit(txt, (x + shift_x, 668))
+            if w > 0.04:
+                line_w = int(txt.get_width() * _ease_out_cubic(w))
+                pygame.draw.line(
+                    surface,
+                    MENU_BLOOD_RED,
+                    (x + shift_x, 668 + txt.get_height() + 4),
+                    (x + shift_x + line_w, 668 + txt.get_height() + 4),
+                    2,
+                )

@@ -254,6 +254,41 @@ class AlgorithmVisualizerScreen(BaseScreen):
         self.fade_time = 0.0
         self.action_bar.set_label("START", "Start Visualization")
 
+    def _recompute_paths(self) -> None:
+        """Recompute BFS and DFS steps for current `self.start` and `self.goal`."""
+        assert self.maze is not None
+        self.bfs_steps = list(iter_bfs_steps(self.maze.grid, self.start, self.goal))
+        self.bfs_time_ms = run_bfs(self.maze.grid, self.start, self.goal).execution_time_ms
+        self.dfs_steps = list(iter_dfs_steps(self.maze.grid, self.start, self.goal))
+        self.dfs_time_ms = run_dfs(self.maze.grid, self.start, self.goal).execution_time_ms
+        self.step_idx = 0
+        self.playing = False
+        self.action_bar.set_label("START", "Start Visualization")
+
+    def _cell_at_pos(self, pos: Tuple[int, int]) -> Optional[Tuple[int, int]]:
+        """Map screen (x, y) to a walkable maze (col, row) inside either chamber."""
+        if self.maze is None:
+            return None
+        chamber_y = 122
+        chamber_h = 680
+        chamber_w = (SCREEN_WIDTH - self.MARGIN * 2 - 28) // 2
+        rects = (
+            pygame.Rect(self.MARGIN, chamber_y, chamber_w, chamber_h),
+            pygame.Rect(self.MARGIN + chamber_w + 28, chamber_y, chamber_w, chamber_h),
+        )
+        for rect in rects:
+            grid_box = pygame.Rect(rect.x + 22, rect.y + 148, rect.width - 44, rect.height - 166)
+            tile = min(grid_box.width // self.maze.cols, grid_box.height // self.maze.rows)
+            ox = grid_box.x + (grid_box.width - tile * self.maze.cols) // 2
+            oy = grid_box.y + (grid_box.height - tile * self.maze.rows) // 2
+            grid_rect = pygame.Rect(ox, oy, tile * self.maze.cols, tile * self.maze.rows)
+            if grid_rect.collidepoint(pos):
+                c = (pos[0] - ox) // tile
+                r = (pos[1] - oy) // tile
+                if self.maze.is_walkable(c, r):
+                    return (c, r)
+        return None
+
     def _generate_new_case(self) -> None:
         """Generate a braided maze where BFS and DFS visibly diverge."""
         best_maze = None
@@ -269,15 +304,7 @@ class AlgorithmVisualizerScreen(BaseScreen):
         self.maze = best_maze
         self.start = best_maze.zombie_spawns[0]
         self.goal = best_maze.player_spawn
-
-        self.bfs_steps = list(iter_bfs_steps(best_maze.grid, self.start, self.goal))
-        self.bfs_time_ms = run_bfs(best_maze.grid, self.start, self.goal).execution_time_ms
-        self.dfs_steps = list(iter_dfs_steps(best_maze.grid, self.start, self.goal))
-        self.dfs_time_ms = run_dfs(best_maze.grid, self.start, self.goal).execution_time_ms
-
-        self.step_idx = 0
-        self.playing = False
-        self.action_bar.set_label("START", "Start Visualization")
+        self._recompute_paths()
 
     def _max_steps(self) -> int:
         return max(len(self.bfs_steps), len(self.dfs_steps)) - 1
@@ -324,6 +351,20 @@ class AlgorithmVisualizerScreen(BaseScreen):
         if clicked == "BACK":
             ctx.sound.play("menu_move")
             return self.return_screen
+
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3):
+            cell = self._cell_at_pos(event.pos)
+            if cell is not None:
+                if event.button == 1 and cell != self.start:
+                    self.goal = cell
+                    self._recompute_paths()
+                    ctx.sound.play("step")
+                    return None
+                if event.button == 3 and cell != self.goal:
+                    self.start = cell
+                    self._recompute_paths()
+                    ctx.sound.play("step")
+                    return None
 
         if event.type == pygame.KEYDOWN:
             if event.key == pygame.K_ESCAPE:
@@ -470,8 +511,8 @@ class AlgorithmVisualizerScreen(BaseScreen):
         _blit_crisp(surface, t_main, (self.MARGIN, 28), fade)
 
         sub_txt = (
-            f"Same braided maze  ·  Zombie {self.start} -> Player {self.goal}"
-            f"  ·  Step {self.step_idx}/{self._max_steps()}"
+            f"Zombie {self.start} -> Player {self.goal}  ·  Step {self.step_idx}/{self._max_steps()}"
+            f"   (Click tile: Move P  ·  Right-click: Move Z)"
         )
         sub_surf = self._font_sub.render(sub_txt, True, _SLATE_MUTED)
         _blit_crisp(surface, sub_surf, (self.MARGIN, 84), fade)

@@ -29,51 +29,79 @@ def draw_survivor(
     anim_time: float,
     invuln_timer: float = 0.0,
 ) -> None:
-    """Draw the yellow pixel-art survivor with glowing visor and bobbing stride."""
-    # Blink during invulnerability frames
+    """Draw a recognizable top-down/3Q human survivor holding a warm flashlight."""
     if invuln_timer > 0.0 and int(anim_time * 14) % 2 == 0:
         return
 
-    bob = math.sin(anim_time * 10.0) * max(1.0, tile_size * 0.04)
-    radius = max(7, int(tile_size * 0.34))
-    ix, iy = int(cx), int(cy + bob)
-
-    # Ambient survivor aura
-    aura = pygame.Surface((radius * 4, radius * 4), pygame.SRCALPHA)
-    pygame.draw.circle(aura, (*SURVIVOR_YELLOW, 38), (radius * 2, radius * 2), int(radius * 1.65))
-    surface.blit(aura, (ix - radius * 2, iy - radius * 2))
-
-    # Pixel-art jacket & helmet silhouette
-    u = max(2, radius // 4)
-    # Body
-    pygame.draw.rect(
-        surface,
-        (202, 138, 4),
-        pygame.Rect(ix - u * 2, iy + u // 2, u * 4, u * 3),
-        border_radius=2,
-    )
-    # Head / Helmet
-    pygame.draw.rect(
-        surface,
-        SURVIVOR_YELLOW,
-        pygame.Rect(ix - u * 3, iy - u * 3, u * 6, u * 5),
-        border_radius=3,
-    )
-    pygame.draw.rect(
-        surface,
-        SURVIVOR_GLOW,
-        pygame.Rect(ix - u * 3, iy - u * 3, u * 6, u * 5),
-        width=1,
-        border_radius=3,
-    )
-
-    # Directional tactical visor
     fx, fy = facing
-    vx = ix + fx * u
-    vy = iy - u + fy * u
-    visor = pygame.Rect(vx - u * 2, vy - u // 2, u * 4, max(3, u + 1))
-    pygame.draw.rect(surface, (15, 23, 42), visor, border_radius=2)
-    pygame.draw.rect(surface, (56, 189, 248), visor.inflate(-2, -2), border_radius=1)
+    if (fx, fy) == (0, 0):
+        fx, fy = (1, 0)
+    ang = math.atan2(fy, fx)
+
+    # Render at 2x scale onto a local square canvas for crisp limbs & rotation
+    sz = max(28, int(tile_size * 1.15))
+    cs = sz * 2
+    canvas = pygame.Surface((cs, cs), pygame.SRCALPHA)
+    m = cs // 2
+    stride = math.sin(anim_time * 11.0) * (cs * 0.07)
+
+    # Subtle ground shadow
+    pygame.draw.ellipse(canvas, (3, 5, 8, 120), pygame.Rect(int(m - cs * 0.24), int(m - cs * 0.16), int(cs * 0.48), int(cs * 0.36)))
+
+    # Unit vectors along facing (fwd) and sideways (right)
+    fwd_x, fwd_y = math.cos(ang), math.sin(ang)
+    side_x, side_y = -fwd_y, fwd_x
+
+    def pt(fwd: float, side: float) -> Tuple[int, int]:
+        return (
+            int(m + (fwd_x * fwd + side_x * side) * cs * 0.5),
+            int(m + (fwd_y * fwd + side_y * side) * cs * 0.5),
+        )
+
+    # Stepping boots
+    boot_col = (34, 30, 28)
+    l_boot = pt(stride / (cs * 0.5) * 0.9, -0.18)
+    r_boot = pt(-stride / (cs * 0.5) * 0.9, 0.18)
+    pygame.draw.circle(canvas, boot_col, l_boot, max(3, int(cs * 0.085)))
+    pygame.draw.circle(canvas, boot_col, r_boot, max(3, int(cs * 0.085)))
+
+    # Backpack behind shoulders
+    pack_pts = [pt(-0.34, -0.22), pt(-0.14, -0.24), pt(-0.14, 0.24), pt(-0.34, 0.22)]
+    pygame.draw.polygon(canvas, (76, 62, 44), pack_pts)
+    pygame.draw.polygon(canvas, (112, 92, 64), pack_pts, width=2)
+
+    # Left arm (bent at side) & Right arm (extended holding flashlight)
+    skin = (218, 178, 146)
+    sleeve = (146, 114, 72)
+    pygame.draw.line(canvas, sleeve, pt(0.0, -0.28), pt(0.20, -0.32), max(4, int(cs * 0.10)))
+    pygame.draw.circle(canvas, skin, pt(0.24, -0.30), max(3, int(cs * 0.065)))
+
+    pygame.draw.line(canvas, sleeve, pt(0.02, 0.28), pt(0.38, 0.24), max(4, int(cs * 0.10)))
+    pygame.draw.circle(canvas, skin, pt(0.40, 0.24), max(3, int(cs * 0.065)))
+
+    # Cylindrical metal flashlight in right hand
+    torch_start = pt(0.34, 0.24)
+    torch_tip = pt(0.58, 0.24)
+    pygame.draw.line(canvas, (48, 56, 68), torch_start, torch_tip, max(3, int(cs * 0.075)))
+    pygame.draw.circle(canvas, (255, 214, 140), torch_tip, max(2, int(cs * 0.05)))
+
+    # Survivor jacket / shoulders
+    torso_pts = [pt(-0.18, -0.32), pt(0.14, -0.34), pt(0.20, 0.0), pt(0.14, 0.34), pt(-0.18, 0.32)]
+    pygame.draw.polygon(canvas, (182, 140, 80), torso_pts)
+    pygame.draw.polygon(canvas, (226, 184, 118), torso_pts, width=2)
+
+    # Human head (warm skin + dark brown hair/cap silhouette)
+    head_c = pt(0.06, 0.0)
+    hr = max(6, int(cs * 0.175))
+    pygame.draw.circle(canvas, skin, head_c, hr)
+    # Hair/beanie covering back/top of head facing away from beam
+    hair_c = pt(-0.04, 0.0)
+    pygame.draw.circle(canvas, (54, 42, 36), hair_c, max(5, int(hr * 0.92)))
+    # Subtle warm rim on front of face/forehead
+    pygame.draw.circle(canvas, (238, 198, 162), pt(0.12, 0.0), max(3, int(hr * 0.45)))
+
+    smooth = pygame.transform.smoothscale(canvas, (sz, sz))
+    surface.blit(smooth, (int(cx - sz * 0.5), int(cy - sz * 0.5)))
 
 
 def draw_zombie(
@@ -86,56 +114,82 @@ def draw_zombie(
     algorithm: str = ALGO_BFS,
     dormant: bool = False,
 ) -> None:
-    """Draw a menacing red pixel-art zombie with glowing eyes and outstretched claws."""
-    shamble = math.sin(anim_time * 7.0) * max(1.0, tile_size * 0.05)
-    radius = max(7, int(tile_size * 0.35))
-    ix, iy = int(cx), int(cy + shamble)
-
-    glow_col = BLOOD_RED if not dormant else MUTED_GREY
-    aura = pygame.Surface((radius * 4, radius * 4), pygame.SRCALPHA)
-    pygame.draw.circle(aura, (*glow_col, 48 if not dormant else 22), (radius * 2, radius * 2), int(radius * 1.7))
-    surface.blit(aura, (ix - radius * 2, iy - radius * 2))
-
-    u = max(2, radius // 4)
-    body_col = (153, 27, 27) if not dormant else (82, 42, 46)
-    head_col = BLOOD_RED if not dormant else (148, 68, 68)
-    eye_col = NEON_GREEN if algorithm == ALGO_BFS else TOXIC_PURPLE
-
-    # Outstretched zombie arms toward facing direction
+    """Draw a creepy hunched undead zombie with reaching clawed arms and glowing eyes."""
     fx, fy = facing
-    arm_dx = fx * u * 2
-    arm_dy = fy * u * 2
-    pygame.draw.rect(
-        surface,
-        body_col,
-        pygame.Rect(ix - u * 2 + arm_dx, iy - u + arm_dy, u * 4, u * 2),
-        border_radius=2,
-    )
+    if (fx, fy) == (0, 0):
+        fx, fy = (-1, 0)
+    ang = math.atan2(fy, fx)
 
-    # Torso
-    pygame.draw.rect(
-        surface,
-        body_col,
-        pygame.Rect(ix - u * 2, iy, u * 4, u * 3),
-        border_radius=2,
-    )
-    # Skull / Head
-    pygame.draw.rect(
-        surface,
-        head_col,
-        pygame.Rect(ix - u * 3, iy - u * 3, u * 6, u * 5),
-        border_radius=3,
-    )
-    # Glowing eyes
-    eye_y = iy - u
-    pygame.draw.rect(surface, BG_PRIMARY, pygame.Rect(ix - u * 2, eye_y - 1, u * 4, u + 2))
-    pygame.draw.rect(surface, eye_col, pygame.Rect(ix - u * 2 + 1, eye_y, max(2, u), max(2, u)))
-    pygame.draw.rect(surface, eye_col, pygame.Rect(ix + u - 1, eye_y, max(2, u), max(2, u)))
+    sz = max(34, int(tile_size * 1.36))
+    cs = sz * 2
+    canvas = pygame.Surface((cs, cs), pygame.SRCALPHA)
+    m = cs // 2
+
+    shamble = math.sin(anim_time * 7.5) * 0.08
+    fwd_x, fwd_y = math.cos(ang), math.sin(ang)
+    side_x, side_y = -fwd_y, fwd_x
+
+    def pt(fwd: float, side: float) -> Tuple[int, int]:
+        return (
+            int(m + (fwd_x * fwd + side_x * side) * cs * 0.5),
+            int(m + (fwd_y * fwd + side_y * side) * cs * 0.5),
+        )
+
+    # Menacing crimson ground aura so zombie threat reads immediately
+    aura_col = (185, 34, 38) if not dormant else (96, 82, 86)
+    pygame.draw.circle(canvas, (*aura_col, 72 if not dormant else 28), (m, m), int(cs * 0.46))
+
+    # Corpse-grey-green decayed skin & tattered dark bloodstained coat
+    skin_col = (146, 166, 142) if not dormant else (104, 112, 106)
+    coat_dark = (52, 46, 48) if not dormant else (52, 54, 58)
+    coat_torn = (118, 28, 32)
+    eye_col = (255, 58, 58) if algorithm == ALGO_BFS else (112, 192, 255)
+
+    # Outstretched crooked zombie arms reaching forward with claws
+    arm_reach_l = 0.60 + shamble * 0.7
+    arm_reach_r = 0.56 - shamble * 0.7
+    pygame.draw.line(canvas, coat_dark, pt(0.04, -0.32), pt(0.36, -0.30), max(4, int(cs * 0.11)))
+    pygame.draw.line(canvas, skin_col, pt(0.34, -0.30), pt(arm_reach_l, -0.22), max(3, int(cs * 0.09)))
+    pygame.draw.line(canvas, coat_dark, pt(0.04, 0.32), pt(0.34, 0.28), max(4, int(cs * 0.11)))
+    pygame.draw.line(canvas, skin_col, pt(0.32, 0.28), pt(arm_reach_r, 0.20), max(3, int(cs * 0.09)))
+
+    # Splayed zombie claw fingers
+    for reach, side_sign in ((arm_reach_l, -0.22), (arm_reach_r, 0.20)):
+        hand = pt(reach, side_sign)
+        for s_off in (-0.08, 0.0, 0.08):
+            claw_tip = pt(reach + 0.14, side_sign + s_off)
+            pygame.draw.line(canvas, (196, 208, 192), hand, claw_tip, max(1, int(cs * 0.028)))
+
+    # Hunched tattered shoulders & torso
+    torso_pts = [pt(-0.24, -0.35), pt(0.14, -0.37), pt(0.22, 0.0), pt(0.14, 0.37), pt(-0.24, 0.35)]
+    pygame.draw.polygon(canvas, coat_dark, torso_pts)
+    pygame.draw.polygon(canvas, (94, 42, 46), torso_pts, width=2)
+    # Bloodstain smear on shoulder/chest
+    pygame.draw.circle(canvas, coat_torn, pt(0.04, -0.14), max(3, int(cs * 0.10)))
+
+    # Gaunt cocked zombie skull/head
+    head_c = pt(0.12, shamble * 0.5)
+    hr = max(7, int(cs * 0.20))
+    pygame.draw.circle(canvas, skin_col, head_c, hr)
+    pygame.draw.circle(canvas, (76, 84, 76), head_c, hr, width=2)
+
+    # Hollow dark eye sockets + bright glowing undead eyes aimed forward
+    socket_l = pt(0.23, -0.095 + shamble * 0.5)
+    socket_r = pt(0.23, 0.095 + shamble * 0.5)
+    pygame.draw.circle(canvas, (12, 14, 16), socket_l, max(2, int(cs * 0.065)))
+    pygame.draw.circle(canvas, (12, 14, 16), socket_r, max(2, int(cs * 0.065)))
+    pygame.draw.circle(canvas, eye_col, socket_l, max(2, int(cs * 0.042)))
+    pygame.draw.circle(canvas, eye_col, socket_r, max(2, int(cs * 0.042)))
+
+    # Snarling mouth gash
+    pygame.draw.line(canvas, (92, 18, 22), pt(0.28, -0.06), pt(0.28, 0.06), max(2, int(cs * 0.03)))
 
     if dormant:
-        # Pulsing wake-up warning ring
-        ring_r = int(radius * (1.2 + 0.2 * math.sin(anim_time * 8.0)))
-        pygame.draw.circle(surface, BLOOD_RED, (ix, iy), ring_r, width=1)
+        ring_r = int(cs * (0.40 + 0.05 * math.sin(anim_time * 8.0)))
+        pygame.draw.circle(canvas, (190, 48, 48, 175), (m, m), ring_r, width=2)
+
+    smooth = pygame.transform.smoothscale(canvas, (sz, sz))
+    surface.blit(smooth, (int(cx - sz * 0.5), int(cy - sz * 0.5)))
 
 
 def draw_crystal(
@@ -146,25 +200,24 @@ def draw_crystal(
     anim_time: float,
     phase: float,
 ) -> None:
-    """Draw a glowing faceted energy crystal."""
-    pulse = 0.5 + 0.5 * math.sin(anim_time * 4.5 + phase)
-    r = max(5, int(tile_size * (0.22 + 0.04 * pulse)))
+    """Draw a glowing faceted warm-amber energy crystal shard."""
+    pulse = 0.5 + 0.5 * math.sin(anim_time * 4.2 + phase)
+    r = max(5, int(tile_size * (0.23 + 0.04 * pulse)))
     ix, iy = int(cx), int(cy - pulse * 2.0)
 
-    # Glow halo
+    # Warm amber-gold halo
     halo = pygame.Surface((r * 4, r * 4), pygame.SRCALPHA)
-    pygame.draw.circle(halo, (*NEON_GREEN, int(30 + 25 * pulse)), (r * 2, r * 2), int(r * 1.7))
+    pygame.draw.circle(halo, (242, 174, 82, int(36 + 26 * pulse)), (r * 2, r * 2), int(r * 1.65))
     surface.blit(halo, (ix - r * 2, iy - r * 2))
 
-    # Outer diamond
-    pts = [(ix, iy - r), (ix + int(r * 0.78), iy), (ix, iy + r), (ix - int(r * 0.78), iy)]
-    pygame.draw.polygon(surface, CRYSTAL_CYAN, pts)
-    pygame.draw.polygon(surface, NEON_GREEN, pts, width=1)
+    # Outer faceted shard
+    pts = [(ix, iy - r), (ix + int(r * 0.72), iy), (ix, iy + r), (ix - int(r * 0.72), iy)]
+    pygame.draw.polygon(surface, (238, 168, 76), pts)
+    pygame.draw.polygon(surface, (255, 224, 160), pts, width=1)
 
-    # Inner bright facet
     inner_r = max(2, r // 2)
-    inner_pts = [(ix, iy - inner_r), (ix + int(inner_r * 0.65), iy), (ix, iy + inner_r), (ix - int(inner_r * 0.65), iy)]
-    pygame.draw.polygon(surface, WHITE, inner_pts)
+    inner_pts = [(ix, iy - inner_r), (ix + int(inner_r * 0.6), iy), (ix, iy + inner_r), (ix - int(inner_r * 0.6), iy)]
+    pygame.draw.polygon(surface, (255, 244, 220), inner_pts)
 
 
 def draw_exit_door(
@@ -173,41 +226,39 @@ def draw_exit_door(
     unlocked: bool,
     anim_time: float,
 ) -> None:
-    """Draw the containment exit gate (locked amber bars vs unlocked neon green portal)."""
-    color = EXIT_UNLOCKED if unlocked else EXIT_LOCKED
-    pulse = 0.5 + 0.5 * math.sin(anim_time * (6.0 if unlocked else 2.5))
+    """Draw the containment exit gate (crimson locked bars vs warm-gold open doorway)."""
+    color = (242, 186, 88) if unlocked else (196, 44, 48)
+    pulse = 0.5 + 0.5 * math.sin(anim_time * (5.5 if unlocked else 2.2))
 
     pad = max(2, rect.width // 10)
     door_rect = rect.inflate(-pad * 2, -pad * 2)
 
-    glow = pygame.Surface((rect.width + 16, rect.height + 16), pygame.SRCALPHA)
+    glow = pygame.Surface((rect.width + 18, rect.height + 18), pygame.SRCALPHA)
     pygame.draw.rect(
         glow,
-        (*color, int(45 + 40 * pulse) if unlocked else 28),
-        pygame.Rect(4, 4, rect.width + 8, rect.height + 8),
+        (*color, int(55 + 42 * pulse) if unlocked else 28),
+        pygame.Rect(4, 4, rect.width + 10, rect.height + 10),
         border_radius=6,
     )
-    surface.blit(glow, (rect.x - 8, rect.y - 8))
+    surface.blit(glow, (rect.x - 9, rect.y - 9))
 
-    pygame.draw.rect(surface, (14, 24, 18) if unlocked else (28, 18, 12), door_rect, border_radius=4)
+    pygame.draw.rect(surface, (36, 26, 16) if unlocked else (28, 12, 14), door_rect, border_radius=4)
     pygame.draw.rect(surface, color, door_rect, width=2, border_radius=4)
 
     if unlocked:
         inner = door_rect.inflate(-6, -6)
-        pygame.draw.rect(surface, (*NEON_GREEN, 180), inner, width=2, border_radius=3)
-        # Open portal chevron
+        pygame.draw.rect(surface, (255, 230, 170), inner, width=2, border_radius=3)
         cx, cy = door_rect.center
         s = max(4, door_rect.width // 4)
         pygame.draw.line(surface, WHITE, (cx - s // 2, cy - s // 2), (cx + s // 2, cy), 2)
         pygame.draw.line(surface, WHITE, (cx + s // 2, cy), (cx - s // 2, cy + s // 2), 2)
     else:
-        # Containment lock bars
         for i in range(1, 4):
             bx = door_rect.x + int(door_rect.width * (i / 4.0))
-            pygame.draw.line(surface, EXIT_LOCKED, (bx, door_rect.y + 3), (bx, door_rect.bottom - 3), 2)
+            pygame.draw.line(surface, (150, 36, 40), (bx, door_rect.y + 3), (bx, door_rect.bottom - 3), 2)
         pygame.draw.line(
             surface,
-            BLOOD_RED,
+            (225, 58, 58),
             (door_rect.x + 3, door_rect.centery),
             (door_rect.right - 3, door_rect.centery),
             2,

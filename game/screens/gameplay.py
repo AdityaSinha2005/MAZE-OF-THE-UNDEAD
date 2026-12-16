@@ -1,47 +1,130 @@
-"""Screen 3: Main Gameplay Screen with central braided maze, HUD, and live AI telemetry."""
+"""Screen 3: Dark-Horror Main Gameplay Screen with live BFS/DFS Pursuit Engine."""
 
 import math
 import random
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 import pygame
 
 from game.config import (
     ALGO_BFS,
-    BG_PANEL,
-    BG_PRIMARY,
-    BG_SECONDARY,
-    BLOOD_RED,
-    BORDER_DARK,
-    CRYSTAL_CYAN,
+    ALGO_DFS,
     DIFFICULTIES,
-    EXIT_LOCKED,
     LEVEL_CONFIGS,
     MAX_LEVELS,
-    MUTED_GREY,
-    NEON_GREEN,
-    SCREEN_HEIGHT,
-    SCREEN_WIDTH,
-    SURVIVOR_YELLOW,
     TILE_FLOOR,
     TILE_WALL,
-    TOXIC_PURPLE,
-    WHITE,
 )
 from game.entities.crystal import EnergyCrystal, ExitGate, build_crystals
 from game.entities.player import Player
 from game.entities.zombie import Zombie
 from game.graphics.sprites import draw_crystal, draw_exit_door, draw_survivor, draw_zombie
-from game.graphics.theme import NeonButton, draw_badge, draw_panel, draw_top_chrome
 from game.maze.generator import MazeData, generate_maze
+from game.maze.pathfinding import find_path
 from game.screens.base import BaseScreen, ScreenContext
+from game.screens.menu_scene import (
+    MENU_AMBER_CORE,
+    MENU_AMBER_WARM,
+    MENU_BG_BASE,
+    MENU_BLOOD_RED,
+    MENU_OFF_WHITE,
+    _clamp,
+    _load_serif_font,
+)
 from game.state import PathfindingMetrics
+
+_COOL_BLUE: Tuple[int, int, int] = (96, 168, 228)
+_SLATE_MUTED: Tuple[int, int, int] = (162, 168, 178)
+_GLASS_BG: Tuple[int, int, int] = (10, 14, 21)
+_GLASS_INNER: Tuple[int, int, int] = (14, 19, 28)
+_GLASS_BORDER: Tuple[int, int, int] = (36, 46, 62)
+_WALL_FILL: Tuple[int, int, int] = (11, 15, 22)
+_WALL_EDGE: Tuple[int, int, int] = (76, 98, 128)
+_FLOOR_DARK: Tuple[int, int, int] = (18, 24, 34)
+
+
+def _load_sans(size: int, bold: bool = False) -> pygame.font.Font:
+    for name in ("segoeui", "arial", "calibri", "georgia"):
+        path = pygame.font.match_font(name, bold=bold)
+        if path:
+            return pygame.font.Font(path, size)
+    return pygame.font.SysFont("arial", size, bold=bold)
+
+
+def _load_mono(size: int, bold: bool = False) -> pygame.font.Font:
+    for name in ("consolas", "lucidaconsole", "couriernew"):
+        path = pygame.font.match_font(name, bold=bold)
+        if path:
+            return pygame.font.Font(path, size)
+    return pygame.font.SysFont("consolas", size, bold=bold)
+
+
+class _GameplayActionBar:
+    """Borderless serif controls along the bottom of the gameplay screen."""
+
+    def __init__(self, items: List[Tuple[str, str, int]]) -> None:
+        self.items = items
+        self.hovered_id: Optional[str] = None
+        self._font = _load_serif_font(22, bold=False)
+        self._font_bold = _load_serif_font(23, bold=True)
+        self._weights: Dict[str, float] = {aid: 0.0 for aid, _, _ in items}
+        self._rects: Dict[str, pygame.Rect] = {}
+        y = 842
+        for aid, lbl, x in items:
+            w, h = self._font_bold.size(lbl)
+            self._rects[aid] = pygame.Rect(x - 8, y - 6, w + 20, h + 14)
+
+    def update(self, dt: float, mouse_pos: Tuple[int, int], ctx: ScreenContext) -> None:
+        prev = self.hovered_id
+        self.hovered_id = None
+        for aid, rect in self._rects.items():
+            if rect.collidepoint(mouse_pos):
+                self.hovered_id = aid
+                break
+        if self.hovered_id is not None and self.hovered_id != prev:
+            ctx.sound.play("menu_move")
+
+        rate = min(1.0, dt * 11.0)
+        for aid in self._weights:
+            target = 1.0 if aid == self.hovered_id else 0.0
+            self._weights[aid] += (target - self._weights[aid]) * rate
+
+    def hit_test(self, event: pygame.event.Event) -> Optional[str]:
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            for aid, rect in self._rects.items():
+                if rect.collidepoint(event.pos):
+                    return aid
+        return None
+
+    def draw(self, surface: pygame.Surface) -> None:
+        y = 842
+        for aid, lbl, x in self.items:
+            w = self._weights[aid]
+            is_hover = aid == self.hovered_id
+            base_c = (146, 152, 164)
+            r = int(base_c[0] + (MENU_OFF_WHITE[0] - base_c[0]) * w)
+            g = int(base_c[1] + (MENU_OFF_WHITE[1] - base_c[1]) * w)
+            b = int(base_c[2] + (MENU_OFF_WHITE[2] - base_c[2]) * w)
+
+            font = self._font_bold if is_hover else self._font
+            txt = font.render(lbl, True, (r, g, b))
+            surface.blit(txt, (x, y - (1 if is_hover else 0)))
+
+            if w > 0.05:
+                line_w = int(txt.get_width() * w)
+                pygame.draw.line(
+                    surface,
+                    MENU_BLOOD_RED,
+                    (x, y + txt.get_height() + 3),
+                    (x + line_w, y + txt.get_height() + 3),
+                    2,
+                )
 
 
 class GameplayScreen(BaseScreen):
-    """Core Pac-Man-inspired survival horror maze gameplay screen."""
+    """Core Pac-Man-inspired dark survival horror maze gameplay screen."""
 
-    MAZE_VIEW_RECT = pygame.Rect(36, 128, 1002, 692)
-    SIDE_PANEL_RECT = pygame.Rect(1056, 128, 348, 692)
+    MAZE_VIEW_RECT = pygame.Rect(42, 114, 996, 706)
+    SIDE_PANEL_RECT = pygame.Rect(1058, 114, 340, 706)
 
     def __init__(self) -> None:
         self.anim_time: float = 0.0
@@ -54,19 +137,110 @@ class GameplayScreen(BaseScreen):
 
         self.shake_timer: float = 0.0
         self.banner_text: str = ""
-        self.banner_color: Tuple[int, int, int] = NEON_GREEN
+        self.banner_color: Tuple[int, int, int] = MENU_AMBER_WARM
         self.banner_timer: float = 0.0
         self.level_transition_timer: float = 0.0
         self.wall_surface: Optional[pygame.Surface] = None
         self._tile_size: int = 32
-        self._maze_origin: Tuple[int, int] = (36, 128)
+        self._maze_origin: Tuple[int, int] = (42, 114)
+        self._beam_angle: float = 0.0
+        self._sparks: List[dict] = []
+        self._compare_len: int = 0
+        self._last_recalc_seen: int = -1
+        self._danger_level: float = 0.0
+        self._heartbeat_timer: float = 0.8
 
-        # Bottom control buttons
-        self.btn_pause = NeonButton(pygame.Rect(36, 836, 140, 44), "PAUSE", accent=NEON_GREEN)
-        self.btn_restart = NeonButton(pygame.Rect(190, 836, 145, 44), "RESTART", accent=TOXIC_PURPLE)
-        self.btn_menu = NeonButton(pygame.Rect(349, 836, 160, 44), "MAIN MENU", accent=BLOOD_RED)
-        self.btn_visualize = NeonButton(pygame.Rect(523, 836, 185, 44), "VISUALIZE AI", accent=CRYSTAL_CYAN)
-        self.buttons = [self.btn_pause, self.btn_restart, self.btn_menu, self.btn_visualize]
+        self._font_title = _load_serif_font(24, bold=True)
+        self._font_sec = _load_serif_font(21, bold=True)
+        self._font_label = _load_sans(12, bold=True)
+        self._font_val = _load_mono(18, bold=True)
+        self._font_val_lg = _load_mono(22, bold=True)
+        self._font_small = _load_sans(14, bold=False)
+        self._font_micro = _load_sans(12, bold=True)
+
+        self._flashlight_tex = self._build_survivor_cone_tex()
+        self._torch_mask_tex = self._build_torch_cutout_tex()
+        self.action_bar = _GameplayActionBar(
+            [
+                ("PAUSE", "Pause", 44),
+                ("RESTART", "Restart", 148),
+                ("VISUALIZER", "Visualize AI", 272),
+                ("MAIN_MENU", "Main Menu", 446),
+            ]
+        )
+
+    def _build_survivor_cone_tex(self) -> pygame.Surface:
+        """Pre-bake soft warm-amber flashlight cone projected ahead of the survivor."""
+        gw, gh = 160, 110
+        ox, oy = 14.0, gh * 0.5
+        max_r = gw - ox - 4.0
+        half_ang = math.radians(28.0)
+
+        surf = pygame.Surface((gw, gh), pygame.SRCALPHA)
+        for y in range(gh):
+            dy = y - oy
+            for x in range(gw):
+                dx = x - ox
+                if dx < 0:
+                    continue
+                dist = math.hypot(dx, dy)
+                if dist > max_r:
+                    continue
+                if dist < 5.0:
+                    ang_fall = 1.0
+                else:
+                    norm_a = abs(math.atan2(dy, dx)) / half_ang
+                    if norm_a >= 1.0:
+                        continue
+                    ang_fall = math.exp(-2.8 * norm_a * norm_a) * (1.0 - norm_a ** 3)
+                norm_d = dist / max_r
+                dist_fall = (1.0 - norm_d ** 1.35)
+                a = int(68 * ang_fall * dist_fall)
+                if a > 0:
+                    surf.set_at((x, y), (*MENU_AMBER_WARM, a))
+        return pygame.transform.smoothscale(surf, (240, 165))
+
+    def _build_torch_cutout_tex(self) -> pygame.Surface:
+        """Pre-bake dark shroud cutout (black outside, transparent inside survivor lantern & cone)."""
+        gw, gh = 160, 120
+        cx, cy = 44.0, gh * 0.5
+        surf = pygame.Surface((gw, gh), pygame.SRCALPHA)
+        half_ang = math.radians(32.0)
+
+        for y in range(gh):
+            dy = y - cy
+            for x in range(gw):
+                dx = x - cx
+                dist = math.hypot(dx, dy)
+                # Close personal lantern aura + extended directional cone
+                aura = _clamp(1.0 - (dist / 24.0) ** 1.6)
+                cone = 0.0
+                if dx >= 0 and dist < 110.0:
+                    norm_a = abs(math.atan2(dy, dx)) / half_ang
+                    if norm_a < 1.0:
+                        ang_f = math.exp(-2.4 * norm_a * norm_a) * (1.0 - norm_a ** 3)
+                        dist_f = _clamp(1.0 - (dist / 110.0) ** 1.35)
+                        cone = ang_f * dist_f
+                lit = max(aura, cone)
+                alpha = int(232 * (1.0 - lit))
+                if alpha > 0:
+                    surf.set_at((x, y), (4, 6, 10, alpha))
+        return pygame.transform.smoothscale(surf, (560, 420))
+
+    def switch_live_algorithm(self, ctx: ScreenContext) -> str:
+        """Toggle BFS <-> DFS live mid-run and notify active zombies."""
+        new_algo = ALGO_DFS if ctx.run_state.algorithm == ALGO_BFS else ALGO_BFS
+        ctx.run_state.algorithm = new_algo
+        for z in self.zombies:
+            z.algorithm = new_algo
+            z.dfs_commit_remaining = 0
+        self._last_recalc_seen = -1
+        self.metrics.algorithm = new_algo
+        ctx.sound.play("flashlight_click")
+        label = "DFS (Deep Branch)" if new_algo == ALGO_DFS else "BFS (Shortest Path)"
+        col = _COOL_BLUE if new_algo == ALGO_DFS else MENU_AMBER_WARM
+        self._show_banner(f"Live AI Switched -> {label}", col, duration=2.2)
+        return new_algo
 
     def start_new_run(self, ctx: ScreenContext) -> None:
         """Initialize a fresh 3-level arcade run."""
@@ -108,10 +282,16 @@ class GameplayScreen(BaseScreen):
         self.metrics = PathfindingMetrics(algorithm=ctx.run_state.algorithm)
         self.level_transition_timer = 0.0
         self.shake_timer = 0.0
+        self._beam_angle = 0.0
+        self._sparks = []
+        self._compare_len = 0
+        self._last_recalc_seen = -1
+        self._danger_level = 0.0
+        self._heartbeat_timer = 0.8
         self._show_banner(
-            f"LEVEL {ctx.run_state.level}/{MAX_LEVELS}: COLLECT {len(self.crystals)} CRYSTALS",
-            NEON_GREEN,
-            duration=2.4,
+            f"Level {ctx.run_state.level} of {MAX_LEVELS}  —  Collect {len(self.crystals)} crystals to unlock the exit",
+            MENU_AMBER_WARM,
+            duration=2.6,
         )
         self._bake_maze_surface()
 
@@ -121,7 +301,7 @@ class GameplayScreen(BaseScreen):
         self.banner_timer = duration
 
     def _bake_maze_surface(self) -> None:
-        """Pre-render static dark walls with neon green outlines for crisp 60 FPS gameplay."""
+        """Pre-render weathered stone dungeon walls and subtle slate floor tiles."""
         assert self.maze is not None
         tile = min(
             (self.MAZE_VIEW_RECT.width - 24) // self.maze.cols,
@@ -135,7 +315,7 @@ class GameplayScreen(BaseScreen):
         self._maze_origin = (ox, oy)
 
         surf = pygame.Surface((grid_w, grid_h))
-        surf.fill((9, 13, 17))
+        surf.fill(_FLOOR_DARK)
 
         for r in range(self.maze.rows):
             for c in range(self.maze.cols):
@@ -144,40 +324,35 @@ class GameplayScreen(BaseScreen):
                 cell_rect = pygame.Rect(x, y, self._tile_size, self._tile_size)
 
                 if self.maze.grid[r][c] == TILE_WALL:
-                    pygame.draw.rect(surf, (13, 19, 25), cell_rect)
-                    # Draw neon green borders ONLY on edges adjacent to walkable floor
+                    pygame.draw.rect(surf, _WALL_FILL, cell_rect)
+                    # Subtle stone bevel inside wall block
+                    if self._tile_size >= 20:
+                        pygame.draw.rect(surf, (15, 20, 30), cell_rect.inflate(-6, -6), width=1)
+                    # Crisp cool-slate edges wherever wall meets walkable corridor
                     if r > 0 and self.maze.grid[r - 1][c] == TILE_FLOOR:
-                        pygame.draw.line(surf, NEON_GREEN, (x, y), (x + self._tile_size - 1, y), 2)
+                        pygame.draw.line(surf, _WALL_EDGE, (x, y), (x + self._tile_size - 1, y), 2)
                     if r + 1 < self.maze.rows and self.maze.grid[r + 1][c] == TILE_FLOOR:
                         pygame.draw.line(
                             surf,
-                            NEON_GREEN,
+                            _WALL_EDGE,
                             (x, y + self._tile_size - 1),
                             (x + self._tile_size - 1, y + self._tile_size - 1),
                             2,
                         )
                     if c > 0 and self.maze.grid[r][c - 1] == TILE_FLOOR:
-                        pygame.draw.line(surf, NEON_GREEN, (x, y), (x, y + self._tile_size - 1), 2)
+                        pygame.draw.line(surf, _WALL_EDGE, (x, y), (x, y + self._tile_size - 1), 2)
                     if c + 1 < self.maze.cols and self.maze.grid[r][c + 1] == TILE_FLOOR:
                         pygame.draw.line(
                             surf,
-                            NEON_GREEN,
+                            _WALL_EDGE,
                             (x + self._tile_size - 1, y),
                             (x + self._tile_size - 1, y + self._tile_size - 1),
                             2,
                         )
                 else:
-                    # Subtle corridor grid marker
-                    pygame.draw.rect(surf, (15, 22, 29), cell_rect, width=1)
+                    pygame.draw.rect(surf, (23, 31, 44), cell_rect, width=1)
 
         self.wall_surface = surf
-
-    def _tile_center(self, gx: float, gy: float) -> Tuple[float, float]:
-        ox, oy = self._maze_origin
-        return (
-            ox + (gx + 0.5) * self._tile_size,
-            oy + (gy + 0.5) * self._tile_size,
-        )
 
     def _held_direction(self) -> Tuple[int, int]:
         keys = pygame.key.get_pressed()
@@ -192,31 +367,41 @@ class GameplayScreen(BaseScreen):
         return (0, 0)
 
     def handle_event(self, event: pygame.event.Event, ctx: ScreenContext) -> Optional[str]:
-        if self.btn_pause.is_clicked(event):
-            ctx.sound.play("ui_click")
+        clicked = self.action_bar.hit_test(event)
+        if clicked == "PAUSE":
+            ctx.sound.play("menu_move")
             return "PAUSE"
-        if self.btn_restart.is_clicked(event):
-            ctx.sound.play("ui_click")
+        if clicked == "RESTART":
+            ctx.sound.play("flashlight_click")
             self.start_new_run(ctx)
             return None
-        if self.btn_menu.is_clicked(event):
-            ctx.sound.play("ui_click")
-            return "MAIN_MENU"
-        if self.btn_visualize.is_clicked(event):
-            ctx.sound.play("ui_click")
+        if clicked == "VISUALIZER":
+            ctx.sound.play("menu_move")
             return "VISUALIZER"
+        if clicked == "MAIN_MENU":
+            ctx.sound.play("menu_move")
+            return "MAIN_MENU"
 
         if event.type == pygame.KEYDOWN:
             if event.key in (pygame.K_ESCAPE, pygame.K_p):
-                ctx.sound.play("ui_click")
+                ctx.sound.play("menu_move")
                 return "PAUSE"
             if event.key == pygame.K_r:
-                ctx.sound.play("ui_click")
+                ctx.sound.play("flashlight_click")
                 self.start_new_run(ctx)
                 return None
             if event.key == pygame.K_v:
-                ctx.sound.play("ui_click")
+                ctx.sound.play("menu_move")
                 return "VISUALIZER"
+            if event.key == pygame.K_TAB:
+                self.switch_live_algorithm(ctx)
+                return None
+            if event.key == pygame.K_f:
+                ctx.settings.torchlight_mode = not ctx.settings.torchlight_mode
+                ctx.sound.play("flashlight_click")
+                state_lbl = "ON" if ctx.settings.torchlight_mode else "OFF"
+                self._show_banner(f"Torchlight Darkness Mode: {state_lbl}", MENU_AMBER_WARM, duration=1.6)
+                return None
             if self.player is not None:
                 dir_map = {
                     pygame.K_UP: (0, -1),
@@ -234,9 +419,7 @@ class GameplayScreen(BaseScreen):
 
     def update(self, dt: float, mouse_pos: tuple[int, int], ctx: ScreenContext) -> Optional[str]:
         self.anim_time += dt
-        for btn in self.buttons:
-            if btn.update(mouse_pos):
-                ctx.sound.play("ui_hover")
+        self.action_bar.update(dt, mouse_pos, ctx)
 
         if self.banner_timer > 0.0:
             self.banner_timer = max(0.0, self.banner_timer - dt)
@@ -246,7 +429,6 @@ class GameplayScreen(BaseScreen):
         if self.maze is None or self.player is None or self.exit_gate is None:
             return None
 
-        # Handle brief level-cleared pause before entering next sector
         if self.level_transition_timer > 0.0:
             self.level_transition_timer -= dt
             if self.level_transition_timer <= 0.0:
@@ -257,10 +439,13 @@ class GameplayScreen(BaseScreen):
         ctx.run_state.elapsed_time_sec += dt
         ctx.run_state.level_time_sec += dt
 
-        # 1. Update player movement
+        # 1. Player movement + smooth flashlight aim easing
         self.player.update(dt, self.maze, self._held_direction())
+        target_ang = math.atan2(self.player.facing[1], self.player.facing[0])
+        diff = (target_ang - self._beam_angle + math.pi) % math.tau - math.pi
+        self._beam_angle += diff * min(1.0, dt * 14.0)
 
-        # 2. Collect crystals
+        # 2. Collect energy crystals
         p_col, p_row = self.player.grid_pos
         remaining = 0
         for crystal in self.crystals:
@@ -270,17 +455,41 @@ class GameplayScreen(BaseScreen):
                     ctx.run_state.score += 100 * ctx.run_state.level
                     ctx.run_state.total_crystals_collected += 1
                     ctx.sound.play("crystal")
+                    for sp_i in range(10):
+                        ang = (sp_i / 10.0) * math.tau + random.uniform(-0.2, 0.2)
+                        spd = random.uniform(35.0, 85.0)
+                        self._sparks.append(
+                            {
+                                "gx": p_col + 0.5,
+                                "gy": p_row + 0.5,
+                                "vx": math.cos(ang) * spd,
+                                "vy": math.sin(ang) * spd,
+                                "life": 0.42,
+                                "max_life": 0.42,
+                            }
+                        )
                 else:
                     remaining += 1
         ctx.run_state.crystals_remaining = remaining
 
-        # 3. Update exit gate lock state
+        # Update crystal pickup spark motes
+        if self._sparks:
+            kept: List[dict] = []
+            for sp in self._sparks:
+                sp["life"] -= dt
+                if sp["life"] > 0.0:
+                    sp["gx"] += (sp["vx"] * dt) / max(16, self._tile_size)
+                    sp["gy"] += (sp["vy"] * dt) / max(16, self._tile_size)
+                    kept.append(sp)
+            self._sparks = kept
+
+        # 3. Exit lock/unlock
         just_unlocked = self.exit_gate.update_lock_state(remaining, dt)
         if just_unlocked:
             ctx.sound.play("unlock")
-            self._show_banner("ALL CRYSTALS COLLECTED — EXIT DOOR UNLOCKED!", NEON_GREEN, duration=2.5)
+            self._show_banner("All crystals collected — Exit door unlocked!", MENU_AMBER_WARM, duration=2.6)
 
-        # 4. Check exit victory / level clear
+        # 4. Exit cleared check
         if self.exit_gate.unlocked and self.player.grid_pos == self.exit_gate.pos:
             ctx.run_state.score += 500 * ctx.run_state.level
             ctx.run_state.zombies_evaded += len(self.zombies)
@@ -288,8 +497,8 @@ class GameplayScreen(BaseScreen):
                 ctx.sound.play("unlock")
                 self.level_transition_timer = 1.6
                 self._show_banner(
-                    f"SECTOR 0{ctx.run_state.level} CLEARED! ENTERING SECTOR 0{ctx.run_state.level + 1}...",
-                    NEON_GREEN,
+                    f"Sector 0{ctx.run_state.level} cleared! Entering Sector 0{ctx.run_state.level + 1}...",
+                    MENU_AMBER_WARM,
                     duration=1.6,
                 )
                 return None
@@ -297,11 +506,10 @@ class GameplayScreen(BaseScreen):
                 ctx.sound.play("victory")
                 return "VICTORY"
 
-        # 5. Update zombies (start delay + step-boundary BFS/DFS)
+        # 5. Zombie AI update
         for z in self.zombies:
             z.update(dt, self.maze, self.player.grid_pos)
 
-        # Update HUD telemetry from primary pursuing zombie
         lead = self.zombies[0] if self.zombies else None
         if lead is not None:
             self.metrics.algorithm = ctx.run_state.algorithm
@@ -311,8 +519,30 @@ class GameplayScreen(BaseScreen):
                 self.metrics.path_length = max(0, len(lead.last_result.path) - 1)
                 self.metrics.execution_time_ms = lead.last_result.execution_time_ms
                 self.metrics.frontier_preview = lead.last_result.frontier_snapshot
+                # Compute counterfactual path length once per zombie step recalc
+                if lead.recalc_count != self._last_recalc_seen:
+                    self._last_recalc_seen = lead.recalc_count
+                    other_algo = ALGO_DFS if ctx.run_state.algorithm == ALGO_BFS else ALGO_BFS
+                    other_res = find_path(other_algo, self.maze.grid, lead.grid_pos, self.player.grid_pos)
+                    self._compare_len = max(0, len(other_res.path) - 1) if other_res.found else 0
 
-        # 6. Check zombie collision with survivor
+        # Compute proximity danger & heartbeat audio when an awake zombie closes in
+        min_dist = 99.0
+        px_v, py_v = self.player.visual_pos
+        for z in self.zombies:
+            if z.delay_timer <= 0.0:
+                zx_v, zy_v = z.visual_pos
+                min_dist = min(min_dist, math.hypot(px_v - zx_v, py_v - zy_v))
+        target_danger = _clamp((4.5 - min_dist) / 3.5) if min_dist < 4.5 else 0.0
+        self._danger_level += (target_danger - self._danger_level) * min(1.0, dt * 6.0)
+        if self._danger_level > 0.15:
+            hb_interval = 0.95 - 0.48 * self._danger_level
+            self._heartbeat_timer -= dt
+            if self._heartbeat_timer <= 0.0:
+                self._heartbeat_timer = hb_interval
+                ctx.sound.play("heartbeat", volume_scale=0.35 + 0.45 * self._danger_level)
+
+        # 6. Zombie collision with survivor
         if self.player.invuln_timer <= 0.0:
             px, py = self.player.visual_pos
             for z in self.zombies:
@@ -332,8 +562,8 @@ class GameplayScreen(BaseScreen):
                     for zm in self.zombies:
                         zm.reset_to_spawn(extra_delay=1.4)
                     self._show_banner(
-                        f"CAUGHT BY UNDEAD! {ctx.run_state.lives} LIVES REMAINING",
-                        BLOOD_RED,
+                        f"Caught by the undead! {ctx.run_state.lives} lives remaining",
+                        MENU_BLOOD_RED,
                         duration=2.0,
                     )
                     break
@@ -341,65 +571,69 @@ class GameplayScreen(BaseScreen):
         return None
 
     def draw(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
-        fonts = ctx.fonts
-        surface.fill(BG_PRIMARY)
-        draw_top_chrome(
-            surface,
-            fonts,
-            f"LIVE RUN // LEVEL 0{ctx.run_state.level} OF 0{MAX_LEVELS}",
-            ctx.settings.sound_enabled,
-        )
-
+        surface.fill(MENU_BG_BASE)
         self._draw_top_hud(surface, ctx)
         self._draw_maze_area(surface, ctx)
         self._draw_side_telemetry(surface, ctx)
-        self._draw_bottom_controls(surface, ctx)
+        self._draw_bottom_controls(surface)
+
+    def _draw_smoked_panel(
+        self,
+        surface: pygame.Surface,
+        rect: pygame.Rect,
+        accent: Optional[Tuple[int, int, int]] = None,
+    ) -> None:
+        panel = pygame.Surface((rect.width, rect.height), pygame.SRCALPHA)
+        pygame.draw.rect(panel, (*_GLASS_BG, 225), panel.get_rect(), border_radius=8)
+        pygame.draw.rect(panel, (*_GLASS_BORDER, 210), panel.get_rect(), width=1, border_radius=8)
+        if accent is not None:
+            pygame.draw.rect(panel, (*accent, 210), pygame.Rect(0, 14, 3, rect.height - 28), border_radius=2)
+        surface.blit(panel, rect.topleft)
 
     def _draw_top_hud(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
-        fonts = ctx.fonts
-        hud_rect = pygame.Rect(36, 52, SCREEN_WIDTH - 72, 66)
-        draw_panel(surface, hud_rect, border_color=BORDER_DARK, bg_color=BG_SECONDARY, corner_cut=8)
+        hud_rect = pygame.Rect(42, 24, 1356, 74)
+        self._draw_smoked_panel(surface, hud_rect, accent=MENU_BLOOD_RED)
 
-        # Title
-        surface.blit(fonts.h3.render("MAZE OF THE UNDEAD", True, NEON_GREEN), (56, 62))
         lvl_cfg = LEVEL_CONFIGS.get(ctx.run_state.level, LEVEL_CONFIGS[1])
-        surface.blit(fonts.micro.render(lvl_cfg.name, True, MUTED_GREY), (56, 88))
+        surface.blit(self._font_title.render("Maze of the Undead", True, MENU_OFF_WHITE), (66, 33))
+        surface.blit(self._font_micro.render(lvl_cfg.name, True, _SLATE_MUTED), (66, 67))
 
         # Score
-        surface.blit(fonts.micro.render("SCORE", True, MUTED_GREY), (380, 62))
-        surface.blit(fonts.mono_lg.render(f"{ctx.run_state.score:06d}", True, WHITE), (380, 80))
+        surface.blit(self._font_label.render("Score", True, _SLATE_MUTED), (404, 35))
+        surface.blit(self._font_val_lg.render(f"{ctx.run_state.score:06d}", True, MENU_OFF_WHITE), (404, 54))
 
-        # Remaining Crystals
+        # Crystals remaining
         rem = ctx.run_state.crystals_remaining
         tot = ctx.run_state.crystals_total_in_level
-        c_col = NEON_GREEN if rem == 0 else CRYSTAL_CYAN
-        surface.blit(fonts.micro.render("REMAINING CRYSTALS", True, MUTED_GREY), (560, 62))
-        surface.blit(fonts.mono_lg.render(f"{rem:02d} / {tot:02d}", True, c_col), (560, 80))
+        c_col = MENU_AMBER_CORE if rem == 0 else MENU_AMBER_WARM
+        surface.blit(self._font_label.render("Crystals Left", True, _SLATE_MUTED), (584, 35))
+        surface.blit(self._font_val_lg.render(f"{rem:02d} / {tot:02d}", True, c_col), (584, 54))
 
-        # Lives Remaining
-        surface.blit(fonts.micro.render("LIVES REMAINING", True, MUTED_GREY), (800, 62))
+        # Lives remaining
+        surface.blit(self._font_label.render("Lives", True, _SLATE_MUTED), (796, 35))
         for i in range(3):
-            lx = 810 + i * 28
-            ly = 93
+            lx = 805 + i * 26
+            ly = 68
             alive = i < ctx.run_state.lives
-            pygame.draw.circle(surface, BLOOD_RED if alive else (38, 46, 56), (lx, ly), 9)
+            pygame.draw.circle(surface, MENU_BLOOD_RED if alive else (36, 42, 52), (lx, ly), 8)
             if alive:
-                pygame.draw.circle(surface, WHITE, (lx - 3, ly - 3), 2)
+                pygame.draw.circle(surface, MENU_OFF_WHITE, (lx - 2, ly - 2), 2)
 
-        # Current Level & Timer
-        surface.blit(fonts.micro.render("CURRENT LEVEL", True, MUTED_GREY), (990, 62))
+        # Level
+        surface.blit(self._font_label.render("Level", True, _SLATE_MUTED), (976, 35))
         surface.blit(
-            fonts.mono_lg.render(f"LVL {ctx.run_state.level}/{MAX_LEVELS}", True, WHITE),
-            (990, 80),
+            self._font_val_lg.render(f"{ctx.run_state.level} / {MAX_LEVELS}", True, MENU_OFF_WHITE),
+            (976, 54),
         )
 
-        surface.blit(fonts.micro.render("MISSION TIME", True, MUTED_GREY), (1200, 62))
+        # Mission time
+        surface.blit(self._font_label.render("Mission Time", True, _SLATE_MUTED), (1166, 35))
         mins = int(ctx.run_state.elapsed_time_sec) // 60
         secs = int(ctx.run_state.elapsed_time_sec) % 60
-        surface.blit(fonts.mono_lg.render(f"{mins:02d}:{secs:02d}", True, NEON_GREEN), (1200, 80))
+        surface.blit(self._font_val_lg.render(f"{mins:02d}:{secs:02d}", True, MENU_AMBER_WARM), (1166, 54))
 
     def _draw_maze_area(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
-        draw_panel(surface, self.MAZE_VIEW_RECT, border_color=BORDER_DARK, bg_color=(9, 13, 17), corner_cut=10)
+        self._draw_smoked_panel(surface, self.MAZE_VIEW_RECT)
         if self.maze is None or self.wall_surface is None:
             return
 
@@ -413,33 +647,50 @@ class GameplayScreen(BaseScreen):
         ox, oy = self._maze_origin
         ox += shake_x
         oy += shake_y
+
+        prev_clip = surface.get_clip()
+        surface.set_clip(self.MAZE_VIEW_RECT.inflate(-6, -6))
+
         surface.blit(self.wall_surface, (ox, oy))
 
-        # Optional zombie pathfinding overlay
+        # Soft warm flashlight pool projected in front of survivor
+        if self.player is not None:
+            px, py = self.player.visual_pos
+            scx = ox + (px + 0.5) * self._tile_size
+            scy = oy + (py + 0.5) * self._tile_size
+            ang_deg = -math.degrees(self._beam_angle)
+            rot_cone = pygame.transform.rotozoom(self._flashlight_tex, ang_deg, 1.0)
+            dx_local = -(self._flashlight_tex.get_width() * (0.5 - 14.0 / 160.0))
+            cx = scx - dx_local * math.cos(self._beam_angle)
+            cy = scy - dx_local * math.sin(self._beam_angle)
+            surface.blit(
+                rot_cone,
+                (int(cx - rot_cone.get_width() * 0.5), int(cy - rot_cone.get_height() * 0.5)),
+            )
+
+        # Optional zombie pathfinding overlay (warm amber for BFS, cool steel-blue for DFS)
         if ctx.settings.show_zombie_paths:
-            path_col = NEON_GREEN if ctx.run_state.algorithm == ALGO_BFS else TOXIC_PURPLE
+            path_col = MENU_AMBER_WARM if ctx.run_state.algorithm == ALGO_BFS else _COOL_BLUE
+            path_surf = pygame.Surface(self.wall_surface.get_size(), pygame.SRCALPHA)
             for idx, z in enumerate(self.zombies):
                 if z.last_result and idx == 0:
-                    # Faint visited cells for primary hunter
                     overlay = pygame.Surface((self._tile_size - 4, self._tile_size - 4), pygame.SRCALPHA)
-                    overlay.fill((*path_col, 24))
+                    overlay.fill((*path_col, 22))
                     for vc, vr in z.last_result.visited_order:
-                        surface.blit(
+                        path_surf.blit(
                             overlay,
-                            (ox + vc * self._tile_size + 2, oy + vr * self._tile_size + 2),
+                            (vc * self._tile_size + 2, vr * self._tile_size + 2),
                         )
                 rem_path = z.remaining_path
                 if len(rem_path) >= 2:
                     pts = [
-                        (
-                            ox + (c + 0.5) * self._tile_size,
-                            oy + (r + 0.5) * self._tile_size,
-                        )
+                        ((c + 0.5) * self._tile_size, (r + 0.5) * self._tile_size)
                         for c, r in rem_path
                     ]
-                    pygame.draw.lines(surface, path_col, False, pts, 2)
+                    pygame.draw.lines(path_surf, (*path_col, 145), False, pts, 2)
+            surface.blit(path_surf, (ox, oy))
 
-        # Exit Door
+        # Exit door
         if self.exit_gate is not None:
             ec, er = self.exit_gate.pos
             exit_rect = pygame.Rect(
@@ -450,14 +701,54 @@ class GameplayScreen(BaseScreen):
             )
             draw_exit_door(surface, exit_rect, self.exit_gate.unlocked, self.anim_time)
 
-        # Energy Crystals
+        # Energy crystals + pickup spark burst
         for c in self.crystals:
             if not c.collected:
                 cx = ox + (c.pos[0] + 0.5) * self._tile_size
                 cy = oy + (c.pos[1] + 0.5) * self._tile_size
                 draw_crystal(surface, cx, cy, self._tile_size, self.anim_time, c.phase)
 
-        # Survivor
+        for sp in self._sparks:
+            t = _clamp(sp["life"] / sp["max_life"])
+            sx = int(ox + sp["gx"] * self._tile_size)
+            sy = int(oy + sp["gy"] * self._tile_size)
+            sp_s = pygame.Surface((8, 8), pygame.SRCALPHA)
+            pygame.draw.circle(sp_s, (*MENU_AMBER_CORE, int(235 * t)), (4, 4), max(1, int(3 * t)))
+            surface.blit(sp_s, (sx - 4, sy - 4))
+
+        # Optional Torchlight Darkness Mode shroud (keeps survivor cone & close aura lit)
+        if ctx.settings.torchlight_mode and self.player is not None:
+            px, py = self.player.visual_pos
+            scx = ox + (px + 0.5) * self._tile_size
+            scy = oy + (py + 0.5) * self._tile_size
+            ang_deg = -math.degrees(self._beam_angle)
+            rot_shroud = pygame.transform.rotozoom(self._torch_mask_tex, ang_deg, 1.0)
+            dx_local = -(self._torch_mask_tex.get_width() * (0.5 - 44.0 / 160.0))
+            cx = scx - dx_local * math.cos(self._beam_angle)
+            cy = scy - dx_local * math.sin(self._beam_angle)
+
+            shroud_rect = pygame.Rect(
+                int(cx - rot_shroud.get_width() * 0.5),
+                int(cy - rot_shroud.get_height() * 0.5),
+                rot_shroud.get_width(),
+                rot_shroud.get_height(),
+            )
+            dark_fill = (4, 6, 10, 224)
+            # Fill 4 strips around the rotated cutout so entire maze outside beam is dark
+            mv = self.MAZE_VIEW_RECT
+            for strip_r in (
+                pygame.Rect(mv.left, mv.top, mv.width, max(0, shroud_rect.top - mv.top)),
+                pygame.Rect(mv.left, shroud_rect.bottom, mv.width, max(0, mv.bottom - shroud_rect.bottom)),
+                pygame.Rect(mv.left, max(mv.top, shroud_rect.top), max(0, shroud_rect.left - mv.left), max(0, min(mv.bottom, shroud_rect.bottom) - max(mv.top, shroud_rect.top))),
+                pygame.Rect(shroud_rect.right, max(mv.top, shroud_rect.top), max(0, mv.right - shroud_rect.right), max(0, min(mv.bottom, shroud_rect.bottom) - max(mv.top, shroud_rect.top))),
+            ):
+                if strip_r.width > 0 and strip_r.height > 0:
+                    st = pygame.Surface(strip_r.size, pygame.SRCALPHA)
+                    st.fill(dark_fill)
+                    surface.blit(st, strip_r.topleft)
+            surface.blit(rot_shroud, shroud_rect.topleft)
+
+        # Human Survivor ("ek banda")
         if self.player is not None:
             px, py = self.player.visual_pos
             draw_survivor(
@@ -470,7 +761,7 @@ class GameplayScreen(BaseScreen):
                 self.player.invuln_timer,
             )
 
-        # Zombies
+        # Undead Zombies
         for z in self.zombies:
             zx, zy = z.visual_pos
             draw_zombie(
@@ -484,100 +775,113 @@ class GameplayScreen(BaseScreen):
                 dormant=z.delay_timer > 0.0,
             )
 
-        # Banner overlay inside maze top
+        # Subtle crimson proximity warning border when a zombie closes within 4.5 tiles
+        if self._danger_level > 0.05:
+            pulse_d = 0.65 + 0.35 * math.sin(self.anim_time * 9.0)
+            da = int(135 * self._danger_level * pulse_d)
+            d_surf = pygame.Surface(self.MAZE_VIEW_RECT.size, pygame.SRCALPHA)
+            pygame.draw.rect(d_surf, (*MENU_BLOOD_RED, da), d_surf.get_rect(), width=5, border_radius=8)
+            surface.blit(d_surf, self.MAZE_VIEW_RECT.topleft)
+
+        surface.set_clip(prev_clip)
+
+        # Banner toast inside maze top
         if self.banner_timer > 0.0 and self.banner_text:
-            fonts = ctx.fonts
-            txt = fonts.mono_bold.render(self.banner_text, True, self.banner_color)
-            b_rect = pygame.Rect(0, 0, txt.get_width() + 40, 38)
+            txt = self._font_small.render(self.banner_text, True, MENU_OFF_WHITE)
+            b_rect = pygame.Rect(0, 0, txt.get_width() + 36, 34)
             b_rect.centerx = self.MAZE_VIEW_RECT.centerx
-            b_rect.top = self.MAZE_VIEW_RECT.top + 14
-            pygame.draw.rect(surface, (10, 14, 18), b_rect, border_radius=4)
-            pygame.draw.rect(surface, self.banner_color, b_rect, width=1, border_radius=4)
+            b_rect.top = self.MAZE_VIEW_RECT.top + 12
+            bg = pygame.Surface((b_rect.width, b_rect.height), pygame.SRCALPHA)
+            pygame.draw.rect(bg, (8, 11, 16, 232), bg.get_rect(), border_radius=5)
+            pygame.draw.rect(bg, (*self.banner_color, 215), bg.get_rect(), width=1, border_radius=5)
+            surface.blit(bg, b_rect.topleft)
             surface.blit(txt, txt.get_rect(center=b_rect.center))
 
     def _draw_side_telemetry(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
-        fonts = ctx.fonts
         panel = self.SIDE_PANEL_RECT
         algo = ctx.run_state.algorithm
-        algo_col = NEON_GREEN if algo == ALGO_BFS else TOXIC_PURPLE
+        algo_col = MENU_AMBER_WARM if algo == ALGO_BFS else _COOL_BLUE
 
-        draw_panel(surface, panel, border_color=BORDER_DARK, bg_color=BG_SECONDARY, corner_cut=10)
+        self._draw_smoked_panel(surface, panel, accent=algo_col)
         x = panel.x + 22
-        y = panel.y + 20
+        y = panel.y + 18
 
-        surface.blit(fonts.h3.render("PURSUIT ENGINE", True, WHITE), (x, y))
-        draw_badge(
-            surface,
-            (x, y + 32),
-            f"{algo} // {'SHORTEST PATH' if algo == ALGO_BFS else 'DEEP BRANCH'}",
-            fonts.micro,
-            algo_col,
+        surface.blit(self._font_sec.render("Pursuit Engine", True, MENU_OFF_WHITE), (x, y))
+        sub_algo = f"{algo}  ·  {'Shortest Path' if algo == ALGO_BFS else 'Deep Branch'}"
+        surface.blit(self._font_micro.render(sub_algo, True, algo_col), (x, y + 30))
+        pygame.draw.line(surface, _GLASS_BORDER, (x, y + 52), (panel.right - 22, y + 52), 1)
+
+        y_stat = y + 66
+        other_lbl = "BFS Shortest" if algo == ALGO_DFS else "DFS Route"
+        path_val = (
+            f"{self.metrics.path_length:02d}  ({other_lbl}: {self._compare_len:02d})"
+            if self._compare_len > 0
+            else f"{self.metrics.path_length:02d} tiles"
         )
-
-        # Core academic telemetry rows
-        y_stat = y + 84
         stats = [
-            ("SELECTED ALGORITHM", algo, algo_col),
-            ("VISITED NODES", f"{self.metrics.visited_nodes:03d}", WHITE),
-            ("PATH LENGTH", f"{self.metrics.path_length:02d} TILES", algo_col),
-            ("EXECUTION TIME", f"{self.metrics.execution_time_ms:.3f} ms", WHITE),
-            ("ZOMBIE STATUS", self.metrics.zombie_status, BLOOD_RED if "HUNT" in self.metrics.zombie_status or "STALK" in self.metrics.zombie_status else EXIT_LOCKED),
+            ("Selected Algorithm  [Tab]", algo, algo_col),
+            ("Visited Nodes", f"{self.metrics.visited_nodes:03d}", MENU_OFF_WHITE),
+            ("Path Length vs Other", path_val, algo_col),
+            ("Execution Time", f"{self.metrics.execution_time_ms:.3f} ms", MENU_OFF_WHITE),
+            (
+                "Zombie Status",
+                self.metrics.zombie_status.title(),
+                MENU_BLOOD_RED if ("HUNT" in self.metrics.zombie_status or "STALK" in self.metrics.zombie_status) else MENU_AMBER_WARM,
+            ),
         ]
         for label, val, col in stats:
-            box = pygame.Rect(x, y_stat, panel.width - 44, 52)
-            pygame.draw.rect(surface, BG_PANEL, box, border_radius=4)
-            pygame.draw.rect(surface, BORDER_DARK, box, width=1, border_radius=4)
-            surface.blit(fonts.micro.render(label, True, MUTED_GREY), (box.x + 12, box.y + 8))
-            surface.blit(fonts.mono_bold.render(val, True, col), (box.x + 12, box.y + 26))
-            y_stat += 60
+            box = pygame.Rect(x, y_stat, panel.width - 44, 54)
+            pygame.draw.rect(surface, _GLASS_INNER, box, border_radius=6)
+            pygame.draw.rect(surface, _GLASS_BORDER, box, width=1, border_radius=6)
+            surface.blit(self._font_label.render(label, True, _SLATE_MUTED), (box.x + 12, box.y + 8))
+            surface.blit(self._font_val.render(val, True, col), (box.x + 12, box.y + 27))
+            y_stat += 62
 
-        # Frontier Queue/Stack Snapshot
-        y_front = y_stat + 6
-        front_lbl = "FRONTIER QUEUE (FIFO)" if algo == ALGO_BFS else "ACTIVE STACK (LIFO)"
-        surface.blit(fonts.micro.render(front_lbl, True, MUTED_GREY), (x, y_front))
-        y_front += 20
+        # Frontier Queue / Stack Snapshot
+        y_front = y_stat + 8
+        front_lbl = "Frontier Queue (FIFO)" if algo == ALGO_BFS else "Active Stack (LIFO)"
+        surface.blit(self._font_label.render(front_lbl, True, _SLATE_MUTED), (x, y_front))
+        y_front += 22
         frontier_coords = self.metrics.frontier_preview[:4]
         if frontier_coords:
             for idx, (fc, fr) in enumerate(frontier_coords):
                 pill = pygame.Rect(x + idx * 74, y_front, 68, 28)
-                pygame.draw.rect(surface, (16, 24, 30), pill, border_radius=4)
-                pygame.draw.rect(surface, algo_col, pill, width=1, border_radius=4)
-                pt = fonts.micro.render(f"({fc},{fr})", True, WHITE)
+                pygame.draw.rect(surface, _GLASS_INNER, pill, border_radius=5)
+                pygame.draw.rect(surface, algo_col, pill, width=1, border_radius=5)
+                pt = self._font_micro.render(f"({fc},{fr})", True, MENU_OFF_WHITE)
                 surface.blit(pt, pt.get_rect(center=pill.center))
         else:
-            surface.blit(fonts.small.render("Queue / stack settled", True, MUTED_GREY), (x, y_front + 4))
+            surface.blit(self._font_small.render("Queue settled", True, _SLATE_MUTED), (x, y_front + 3))
 
         # Active Zombies Roster
-        y_z = y_front + 44
-        surface.blit(fonts.micro.render(f"ACTIVE THREATS ({len(self.zombies)})", True, MUTED_GREY), (x, y_z))
-        y_z += 20
+        y_z = y_front + 46
+        surface.blit(self._font_label.render(f"Active Undead ({len(self.zombies)})", True, _SLATE_MUTED), (x, y_z))
+        y_z += 22
         for z in self.zombies:
-            z_col = BLOOD_RED if z.delay_timer <= 0 else EXIT_LOCKED
-            txt = f"Z{z.zombie_id + 1} @ {z.grid_pos} · {z.status}"
-            surface.blit(fonts.small.render(txt, True, z_col), (x, y_z))
+            z_col = MENU_BLOOD_RED if z.delay_timer <= 0 else MENU_AMBER_WARM
+            txt = f"Zombie {z.zombie_id + 1} @ {z.grid_pos} · {z.status.title()}"
+            surface.blit(self._font_small.render(txt, True, z_col), (x, y_z))
             y_z += 22
 
-        # Next Objective Footer Box
+        # Current Objective Footer Box
         obj_box = pygame.Rect(x, panel.bottom - 88, panel.width - 44, 68)
         unlocked = self.exit_gate.unlocked if self.exit_gate else False
-        obj_col = NEON_GREEN if unlocked else CRYSTAL_CYAN
-        pygame.draw.rect(surface, (14, 24, 22) if unlocked else (14, 20, 28), obj_box, border_radius=4)
-        pygame.draw.rect(surface, obj_col, obj_box, width=1, border_radius=4)
-        surface.blit(fonts.micro.render("CURRENT OBJECTIVE", True, MUTED_GREY), (obj_box.x + 12, obj_box.y + 10))
+        obj_col = MENU_AMBER_CORE if unlocked else MENU_AMBER_WARM
+        pygame.draw.rect(surface, (24, 19, 14) if unlocked else _GLASS_INNER, obj_box, border_radius=6)
+        pygame.draw.rect(surface, obj_col, obj_box, width=1, border_radius=6)
+        surface.blit(self._font_label.render("Current Objective", True, _SLATE_MUTED), (obj_box.x + 12, obj_box.y + 10))
         obj_text = (
-            "REACH UNLOCKED EXIT DOOR!"
+            "Reach the unlocked Exit!"
             if unlocked
-            else f"COLLECT {ctx.run_state.crystals_remaining} MORE CRYSTALS"
+            else f"Collect {ctx.run_state.crystals_remaining} more crystals"
         )
-        surface.blit(fonts.mono_bold.render(obj_text, True, obj_col), (obj_box.x + 12, obj_box.y + 34))
+        surface.blit(self._font_val.render(obj_text, True, obj_col), (obj_box.x + 12, obj_box.y + 33))
 
-    def _draw_bottom_controls(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
-        fonts = ctx.fonts
-        for btn in self.buttons:
-            btn.draw(surface, fonts)
-        hint = fonts.micro.render(
-            "CONTROLS: [WASD / ARROWS] MOVE   [P / ESC] PAUSE   [R] RESTART   [V] VISUALIZE BFS vs DFS",
+    def _draw_bottom_controls(self, surface: pygame.Surface) -> None:
+        self.action_bar.draw(surface)
+        hint = self._font_micro.render(
+            "WASD / Arrows Move  ·  Tab Switch BFS/DFS  ·  F Torchlight  ·  P Pause  ·  V Visualizer",
             True,
-            MUTED_GREY,
+            (132, 138, 148),
         )
-        surface.blit(hint, (740, 851))
+        surface.blit(hint, (1398 - hint.get_width(), 850))

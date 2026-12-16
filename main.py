@@ -118,7 +118,13 @@ class GameApp:
             self.transition(nav_u)
 
         self.screens[self.current_key].draw(self.screen, self.ctx)
-        if self.settings.scanlines_enabled and self.current_key not in ("MAIN_MENU", "HOW_TO_PLAY", "VISUALIZER", "ALGORITHM_LAB"):
+        if self.settings.scanlines_enabled and self.current_key not in (
+            "MAIN_MENU",
+            "HOW_TO_PLAY",
+            "VISUALIZER",
+            "ALGORITHM_LAB",
+            "GAMEPLAY",
+        ):
             self.scanlines.draw(self.screen)
         pygame.display.flip()
 

@@ -478,8 +478,8 @@ class MenuList:
     def __init__(self, origin: Tuple[int, int]) -> None:
         self.origin = origin
         self.items: List[Tuple[str, str]] = [
-            ("Start Game", "START_NEW_RUN"),
-            ("Algorithm Lab", "ALGORITHM_LAB"),
+            ("Start Game", "ALGORITHM_LAB"),
+            ("Pathfinding Lab", "VISUALIZER"),
             ("How to Play", "HOW_TO_PLAY"),
             ("Settings", "SETTINGS_FROM_MENU"),
             ("Exit", "QUIT"),

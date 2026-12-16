@@ -12,7 +12,8 @@ class GameSettings:
     sound_enabled: bool = True
     sound_volume: float = 0.7
     show_zombie_paths: bool = True
-    scanlines_enabled: bool = True
+    torchlight_mode: bool = False
+    scanlines_enabled: bool = False
     screen_shake: bool = True
 
 

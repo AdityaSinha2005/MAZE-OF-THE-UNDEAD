@@ -1,4 +1,4 @@
-"""Stage 4 headless integration tests: render and transition across all 8+1 screens."""
+"""Stage 4 headless integration tests: render, transitions, live AI toggle & visualizer clicks."""
 
 import os
 import unittest
@@ -8,7 +8,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 import pygame
 
-from game.config import SCREEN_HEIGHT, SCREEN_WIDTH
+from game.config import ALGO_BFS, ALGO_DFS, SCREEN_HEIGHT, SCREEN_WIDTH
 from main import GameApp
 
 
@@ -35,17 +35,30 @@ class TestScreensHeadless(unittest.TestCase):
                 if action is not None:
                     app.transition(action)
                 self.assertEqual(app.current_key, expected_key)
-                # Step a couple frames on each screen to exercise update + draw
                 app.step_frame(0.016)
                 app.step_frame(0.05)
 
-            # Also exercise visualizer step forward & reset actions
+            # Visualizer step forward & reset actions
             app.transition("VISUALIZER")
             vis = app.visualizer_screen
             vis.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT), app.ctx)
             self.assertEqual(vis.step_idx, 1)
             vis.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_r), app.ctx)
             self.assertEqual(vis.step_idx, 0)
+
+            # Gameplay live Tab AI toggle & F Torchlight toggle
+            app.transition("START_NEW_RUN")
+            gp = app.gameplay_screen
+            self.assertEqual(app.ctx.run_state.algorithm, ALGO_BFS)
+            gp.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_TAB), app.ctx)
+            self.assertEqual(app.ctx.run_state.algorithm, ALGO_DFS)
+            self.assertEqual(gp.zombies[0].algorithm, ALGO_DFS)
+
+            self.assertFalse(app.ctx.settings.torchlight_mode)
+            gp.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_f), app.ctx)
+            self.assertTrue(app.ctx.settings.torchlight_mode)
+            gp.update(0.05, (200, 200), app.ctx)
+            gp.draw(app.screen, app.ctx)
         finally:
             pygame.quit()
 
