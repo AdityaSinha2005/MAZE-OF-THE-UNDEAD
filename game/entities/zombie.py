@@ -7,13 +7,20 @@ Implements key stability guarantees:
   branch for several steps before recalculating so it never jitters back and forth.
 """
 
-from typing import List, Optional, Tuple
+from typing import List, Optional, Set, Tuple
 
 from game.config import ALGO_BFS, ALGO_DFS, DFS_COMMIT_STEPS
 from game.maze.generator import MazeData
 from game.maze.pathfinding import PathResult, find_path
 
 Coord = Tuple[int, int]
+
+# Distinct neighbor tie-break orders per zombie so they spread across loops
+_ZOMBIE_DIR_ORDERS: Tuple[Tuple[Coord, ...], ...] = (
+    ((0, -1), (1, 0), (0, 1), (-1, 0)),   # Zombie 0: Up, Right, Down, Left
+    ((0, 1), (-1, 0), (0, -1), (1, 0)),   # Zombie 1: Down, Left, Up, Right
+    ((-1, 0), (0, -1), (1, 0), (0, 1)),   # Zombie 2: Left, Up, Right, Down
+)
 
 
 class Zombie:
@@ -28,6 +35,7 @@ class Zombie:
         algorithm: str = ALGO_BFS,
     ) -> None:
         self.zombie_id: int = zombie_id
+        self.dir_order: Tuple[Coord, ...] = _ZOMBIE_DIR_ORDERS[zombie_id % len(_ZOMBIE_DIR_ORDERS)]
         self.spawn: Coord = spawn
         self.grid_pos: Coord = spawn
         self.target_pos: Coord = spawn
@@ -59,9 +67,31 @@ class Zombie:
         self.dfs_commit_remaining = 0
         self.status = "DORMANT"
 
-    def _recalculate_path(self, maze: MazeData, player_pos: Coord) -> None:
-        """Run BFS or DFS from current grid cell to player cell."""
-        result = find_path(self.algorithm, maze.grid, self.grid_pos, player_pos)
+    def _recalculate_path(
+        self,
+        maze: MazeData,
+        player_pos: Coord,
+        blocked_cells: Optional[Set[Coord]] = None,
+    ) -> None:
+        """Run BFS or DFS with per-zombie tie-break order and soft avoidance fallback."""
+        result = find_path(
+            self.algorithm,
+            maze.grid,
+            self.grid_pos,
+            player_pos,
+            dirs=self.dir_order,
+            blocked=blocked_cells,
+        )
+        if not result.found and blocked_cells:
+            # Bottleneck fallback: never get stuck if all alternate loops are blocked
+            result = find_path(
+                self.algorithm,
+                maze.grid,
+                self.grid_pos,
+                player_pos,
+                dirs=self.dir_order,
+                blocked=None,
+            )
         self.last_result = result
         self.recalc_count += 1
         self.current_path = result.path
@@ -85,7 +115,13 @@ class Zombie:
             return True
         return False
 
-    def update(self, dt: float, maze: MazeData, player_pos: Coord) -> None:
+    def update(
+        self,
+        dt: float,
+        maze: MazeData,
+        player_pos: Coord,
+        blocked_cells: Optional[Set[Coord]] = None,
+    ) -> None:
         """Advance zombie wake-up timer, step interpolation, and grid-step pathfinding."""
         self.anim_timer += dt
 
@@ -96,7 +132,7 @@ class Zombie:
 
         if not self.moving:
             if self._needs_recalculation(player_pos):
-                self._recalculate_path(maze, player_pos)
+                self._recalculate_path(maze, player_pos, blocked_cells=blocked_cells)
 
             if self.current_path and self.path_cursor < len(self.current_path):
                 nxt = self.current_path[self.path_cursor]

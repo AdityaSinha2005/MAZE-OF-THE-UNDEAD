@@ -295,9 +295,14 @@ def draw_zombie_silhouette_art(
     def poly(pts: list[Tuple[float, float]], col: Tuple[int, int, int]) -> None:
         pygame.draw.polygon(canvas, col, [p(x, y) for x, y in pts])
 
-    # Deep circular aura disc behind zombie (matching reference)
-    disc_col = (18, 66, 23) if accent == NEON_GREEN else (68, 16, 20)
-    pygame.draw.circle(canvas, disc_col, p(0, -10), int(146 * s))
+    # Soft feathered radial mist behind zombie (no hard vector circle edge)
+    mist_col = (18, 66, 23) if accent == NEON_GREEN else (92, 18, 24)
+    center_p = p(0, -10)
+    for ring in range(12):
+        rt = ring / 11.0
+        rad = int((175 - 115 * rt) * s)
+        alpha = int(16 + 18 * rt)
+        pygame.draw.circle(canvas, (*mist_col, alpha), center_p, max(8, rad))
 
     # Color ramp (slate-charcoal robe + pale corpse grey skin)
     coat_dark = (20, 25, 30)

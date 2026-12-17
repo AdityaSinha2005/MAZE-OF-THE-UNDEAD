@@ -506,9 +506,21 @@ class GameplayScreen(BaseScreen):
                 ctx.sound.play("victory")
                 return "VICTORY"
 
-        # 5. Zombie AI update
-        for z in self.zombies:
-            z.update(dt, self.maze, self.player.grid_pos)
+        # 5. Zombie AI update (with soft loop-splitting avoidance across zombies)
+        for idx, z in enumerate(self.zombies):
+            avoid_cells = set()
+            for other_idx, other in enumerate(self.zombies):
+                if other_idx == idx or other.delay_timer > 0.0:
+                    continue
+                if other.grid_pos != self.player.grid_pos:
+                    avoid_cells.add(other.grid_pos)
+                if other.moving and other.target_pos != self.player.grid_pos:
+                    avoid_cells.add(other.target_pos)
+                for step_pos in other.remaining_path[1:3]:
+                    if step_pos != self.player.grid_pos:
+                        avoid_cells.add(step_pos)
+            avoid_cells.discard(z.grid_pos)
+            z.update(dt, self.maze, self.player.grid_pos, blocked_cells=avoid_cells)
 
         lead = self.zombies[0] if self.zombies else None
         if lead is not None:
@@ -747,6 +759,28 @@ class GameplayScreen(BaseScreen):
                     st.fill(dark_fill)
                     surface.blit(st, strip_r.topleft)
             surface.blit(rot_shroud, shroud_rect.topleft)
+
+            # Faint warm-gold beacon over unlocked exit so player can find escape in darkness
+            if self.exit_gate is not None and self.exit_gate.unlocked:
+                ec, er = self.exit_gate.pos
+                ex = int(ox + (ec + 0.5) * self._tile_size)
+                ey = int(oy + (er + 0.5) * self._tile_size)
+                beacon = pygame.Surface((84, 84), pygame.SRCALPHA)
+                pulse_e = 0.6 + 0.4 * math.sin(self.anim_time * 4.5)
+                pygame.draw.circle(beacon, (*MENU_AMBER_WARM, int(38 * pulse_e)), (42, 42), 38)
+                pygame.draw.circle(beacon, (*MENU_AMBER_CORE, int(85 * pulse_e)), (42, 42), 18)
+                surface.blit(beacon, (ex - 42, ey - 42))
+                draw_exit_door(
+                    surface,
+                    pygame.Rect(
+                        ox + ec * self._tile_size,
+                        oy + er * self._tile_size,
+                        self._tile_size,
+                        self._tile_size,
+                    ),
+                    True,
+                    self.anim_time,
+                )
 
         # Human Survivor ("ek banda")
         if self.player is not None:

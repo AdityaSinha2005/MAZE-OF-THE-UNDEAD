@@ -38,13 +38,14 @@ class TestScreensHeadless(unittest.TestCase):
                 app.step_frame(0.016)
                 app.step_frame(0.05)
 
-            # Visualizer step forward & reset actions
+            # Visualizer step forward, reset & click-to-move target
             app.transition("VISUALIZER")
             vis = app.visualizer_screen
             vis.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT), app.ctx)
             self.assertEqual(vis.step_idx, 1)
             vis.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_r), app.ctx)
             self.assertEqual(vis.step_idx, 0)
+            self.assertIsNotNone(vis._cell_at_pos((220, 380), allow_wall=True))
 
             # Gameplay live Tab AI toggle & F Torchlight toggle
             app.transition("START_NEW_RUN")

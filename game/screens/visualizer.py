@@ -5,7 +5,7 @@ import random
 from typing import List, Optional, Tuple
 import pygame
 
-from game.config import SCREEN_HEIGHT, SCREEN_WIDTH, TILE_WALL
+from game.config import SCREEN_HEIGHT, SCREEN_WIDTH, TILE_FLOOR, TILE_WALL
 from game.maze.generator import MazeData, generate_maze
 from game.maze.pathfinding import (
     SearchStep,
@@ -265,8 +265,8 @@ class AlgorithmVisualizerScreen(BaseScreen):
         self.playing = False
         self.action_bar.set_label("START", "Start Visualization")
 
-    def _cell_at_pos(self, pos: Tuple[int, int]) -> Optional[Tuple[int, int]]:
-        """Map screen (x, y) to a walkable maze (col, row) inside either chamber."""
+    def _cell_at_pos(self, pos: Tuple[int, int], allow_wall: bool = False) -> Optional[Tuple[int, int]]:
+        """Map screen (x, y) to a maze (col, row) inside either chamber."""
         if self.maze is None:
             return None
         chamber_y = 122
@@ -277,7 +277,7 @@ class AlgorithmVisualizerScreen(BaseScreen):
             pygame.Rect(self.MARGIN + chamber_w + 28, chamber_y, chamber_w, chamber_h),
         )
         for rect in rects:
-            grid_box = pygame.Rect(rect.x + 22, rect.y + 148, rect.width - 44, rect.height - 166)
+            grid_box = pygame.Rect(rect.x + 22, rect.y + 148, rect.width - 44, rect.height - 198)
             tile = min(grid_box.width // self.maze.cols, grid_box.height // self.maze.rows)
             ox = grid_box.x + (grid_box.width - tile * self.maze.cols) // 2
             oy = grid_box.y + (grid_box.height - tile * self.maze.rows) // 2
@@ -285,8 +285,9 @@ class AlgorithmVisualizerScreen(BaseScreen):
             if grid_rect.collidepoint(pos):
                 c = (pos[0] - ox) // tile
                 r = (pos[1] - oy) // tile
-                if self.maze.is_walkable(c, r):
-                    return (c, r)
+                if 0 <= c < self.maze.cols and 0 <= r < self.maze.rows:
+                    if allow_wall or self.maze.is_walkable(c, r):
+                        return (c, r)
         return None
 
     def _generate_new_case(self) -> None:
@@ -353,6 +354,17 @@ class AlgorithmVisualizerScreen(BaseScreen):
             return self.return_screen
 
         if event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3):
+            shift_held = bool(pygame.key.get_mods() & pygame.KMOD_SHIFT)
+            if shift_held and event.button == 1 and self.maze is not None:
+                cell = self._cell_at_pos(event.pos, allow_wall=True)
+                if cell is not None and cell != self.start and cell != self.goal:
+                    c, r = cell
+                    if 1 <= c < self.maze.cols - 1 and 1 <= r < self.maze.rows - 1:
+                        cur = self.maze.grid[r][c]
+                        self.maze.grid[r][c] = TILE_FLOOR if cur == TILE_WALL else TILE_WALL
+                        self._recompute_paths()
+                        ctx.sound.play("flashlight_click")
+                        return None
             cell = self._cell_at_pos(event.pos)
             if cell is not None:
                 if event.button == 1 and cell != self.start:
@@ -456,7 +468,7 @@ class AlgorithmVisualizerScreen(BaseScreen):
             _blit_crisp(surface, vs, (cx, m_rect.y + 26), fade)
 
         # Maze grid
-        grid_box = pygame.Rect(rect.x + 22, rect.y + 148, rect.width - 44, rect.height - 166)
+        grid_box = pygame.Rect(rect.x + 22, rect.y + 148, rect.width - 44, rect.height - 198)
         tile = min(grid_box.width // self.maze.cols, grid_box.height // self.maze.rows)
         ox = grid_box.x + (grid_box.width - tile * self.maze.cols) // 2
         oy = grid_box.y + (grid_box.height - tile * self.maze.rows) // 2
@@ -497,6 +509,20 @@ class AlgorithmVisualizerScreen(BaseScreen):
             lbl = self._font_micro.render(tag, True, tcol)
             _blit_crisp(surface, lbl, lbl.get_rect(center=cr.center).topleft, fade)
 
+        # Live Data Structure strip (FIFO Queue vs LIFO Stack) beneath the maze
+        ds_y = rect.bottom - 36
+        if step.algorithm == "BFS":
+            items = ", ".join(f"({c},{r})" for c, r in step.frontier[:5])
+            suffix = " ..." if len(step.frontier) > 5 else ""
+            ds_text = f"FIFO Queue ({len(step.frontier)}): [{items}{suffix}]" if step.frontier else "FIFO Queue (0): []"
+        else:
+            top_items = list(reversed(step.frontier[-5:]))
+            items = ", ".join(f"({c},{r})" for c, r in top_items)
+            suffix = " ..." if len(step.frontier) > 5 else ""
+            ds_text = f"LIFO Stack ({len(step.frontier)}): [{items}{suffix}]" if step.frontier else "LIFO Stack (0): []"
+        ds_surf = self._font_micro.render(ds_text, True, accent)
+        _blit_crisp(surface, ds_surf, (rect.x + 24, ds_y), fade)
+
     def draw(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
         fade = _ease_out_cubic(_clamp(self.fade_time / 0.35))
 
@@ -512,7 +538,7 @@ class AlgorithmVisualizerScreen(BaseScreen):
 
         sub_txt = (
             f"Zombie {self.start} -> Player {self.goal}  ·  Step {self.step_idx}/{self._max_steps()}"
-            f"   (Click tile: Move P  ·  Right-click: Move Z)"
+            f"   (Click: Move P  ·  Right-click: Move Z  ·  Shift+Click: Wall)"
         )
         sub_surf = self._font_sub.render(sub_txt, True, _SLATE_MUTED)
         _blit_crisp(surface, sub_surf, (self.MARGIN, 84), fade)

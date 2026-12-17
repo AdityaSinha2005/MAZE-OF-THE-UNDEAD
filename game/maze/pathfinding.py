@@ -47,16 +47,25 @@ class SearchStep:
     done: bool = False
 
 
-def _get_neighbors(grid: List[List[int]], node: Coord) -> List[Coord]:
-    """Return walkable 4-connected neighbors for `node`."""
+def _get_neighbors(
+    grid: List[List[int]],
+    node: Coord,
+    dirs: Tuple[Coord, ...] = CARDINAL_DIRS,
+    blocked: Optional[Set[Coord]] = None,
+    goal: Optional[Coord] = None,
+) -> List[Coord]:
+    """Return walkable 4-connected neighbors for `node` respecting `dirs` and `blocked`."""
     rows = len(grid)
     cols = len(grid[0])
     c, r = node
     neighbors: List[Coord] = []
-    for dc, dr in CARDINAL_DIRS:
+    for dc, dr in dirs:
         nc, nr = c + dc, r + dr
         if 0 <= nc < cols and 0 <= nr < rows and grid[nr][nc] == TILE_FLOOR:
-            neighbors.append((nc, nr))
+            nxt = (nc, nr)
+            if blocked and nxt in blocked and nxt != goal:
+                continue
+            neighbors.append(nxt)
     return neighbors
 
 
@@ -71,7 +80,13 @@ def _reconstruct_path(parent: Dict[Coord, Optional[Coord]], goal: Coord) -> List
     return path
 
 
-def run_bfs(grid: List[List[int]], start: Coord, goal: Coord) -> PathResult:
+def run_bfs(
+    grid: List[List[int]],
+    start: Coord,
+    goal: Coord,
+    dirs: Tuple[Coord, ...] = CARDINAL_DIRS,
+    blocked: Optional[Set[Coord]] = None,
+) -> PathResult:
     """Run Breadth-First Search (FIFO queue) to find the guaranteed shortest path."""
     t0 = time.perf_counter()
     if start == goal:
@@ -106,7 +121,7 @@ def run_bfs(grid: List[List[int]], start: Coord, goal: Coord) -> PathResult:
                 found=True,
             )
 
-        for nxt in _get_neighbors(grid, current):
+        for nxt in _get_neighbors(grid, current, dirs=dirs, blocked=blocked, goal=goal):
             if nxt not in parent:
                 parent[nxt] = current
                 queue.append(nxt)
@@ -123,7 +138,13 @@ def run_bfs(grid: List[List[int]], start: Coord, goal: Coord) -> PathResult:
     )
 
 
-def run_dfs(grid: List[List[int]], start: Coord, goal: Coord) -> PathResult:
+def run_dfs(
+    grid: List[List[int]],
+    start: Coord,
+    goal: Coord,
+    dirs: Tuple[Coord, ...] = CARDINAL_DIRS,
+    blocked: Optional[Set[Coord]] = None,
+) -> PathResult:
     """Run iterative Depth-First Search (LIFO stack) from `start` to `goal`."""
     t0 = time.perf_counter()
     if start == goal:
@@ -162,8 +183,8 @@ def run_dfs(grid: List[List[int]], start: Coord, goal: Coord) -> PathResult:
                 found=True,
             )
 
-        # Reverse neighbor push so Up/Right/Down/Left are popped in priority order
-        for nxt in reversed(_get_neighbors(grid, current)):
+        # Reverse neighbor push so `dirs` priority is preserved when popping from stack
+        for nxt in reversed(_get_neighbors(grid, current, dirs=dirs, blocked=blocked, goal=goal)):
             if nxt not in explored:
                 if nxt not in parent:
                     parent[nxt] = current
@@ -184,11 +205,18 @@ def run_dfs(grid: List[List[int]], start: Coord, goal: Coord) -> PathResult:
     )
 
 
-def find_path(algorithm: str, grid: List[List[int]], start: Coord, goal: Coord) -> PathResult:
+def find_path(
+    algorithm: str,
+    grid: List[List[int]],
+    start: Coord,
+    goal: Coord,
+    dirs: Tuple[Coord, ...] = CARDINAL_DIRS,
+    blocked: Optional[Set[Coord]] = None,
+) -> PathResult:
     """Dispatch pathfinding request to BFS or DFS."""
     if algorithm == ALGO_DFS:
-        return run_dfs(grid, start, goal)
-    return run_bfs(grid, start, goal)
+        return run_dfs(grid, start, goal, dirs=dirs, blocked=blocked)
+    return run_bfs(grid, start, goal, dirs=dirs, blocked=blocked)
 
 
 def iter_bfs_steps(
