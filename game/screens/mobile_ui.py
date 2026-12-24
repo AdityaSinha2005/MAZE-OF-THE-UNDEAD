@@ -158,6 +158,23 @@ def draw_pill_button(
     surface.blit(txt, (rect.centerx - txt.get_width() // 2, rect.centery - txt.get_height() // 2))
 
 
+_FONT_CACHE: Dict[Tuple[str, int, bool], pygame.font.Font] = {}
+
+
+def _cached_serif(size: int, bold: bool = True) -> pygame.font.Font:
+    key = ("serif", size, bold)
+    if key not in _FONT_CACHE:
+        _FONT_CACHE[key] = _load_serif_font(size, bold=bold)
+    return _FONT_CACHE[key]
+
+
+def _cached_sans(size: int, bold: bool = False) -> pygame.font.Font:
+    key = ("sans", size, bold)
+    if key not in _FONT_CACHE:
+        _FONT_CACHE[key] = pygame.font.SysFont("segoeui", size, bold=bold)
+    return _FONT_CACHE[key]
+
+
 def draw_mobile_header(
     surface: pygame.Surface,
     title_text: str,
@@ -167,23 +184,22 @@ def draw_mobile_header(
     margin_x: int = 24,
     accent_color: Tuple[int, int, int] = MENU_BLOOD_RED,
 ) -> int:
-    """Draw a compact portrait serif header with subtle red bloom and rule, returning bottom Y."""
-    title_font = _load_serif_font(title_size, bold=True)
-    sub_font = pygame.font.SysFont("segoeui", 13)
+    """Draw a compact portrait serif header with crisp shadow and rule, returning bottom Y."""
+    title_font = _cached_serif(title_size, bold=True)
+    sub_font = _cached_sans(13, bold=False)
 
-    # Subtle red glow behind title
-    glow_surf = title_font.render(title_text, True, accent_color)
-    glow_surf.set_alpha(45)
-    surface.blit(glow_surf, (margin_x + 2, y_top + 2))
+    # Crisp 1px crimson shadow (no soft alpha smudge)
+    shadow_surf = title_font.render(title_text, True, (105, 18, 22))
+    surface.blit(shadow_surf, (margin_x + 1, y_top + 2))
 
     title_surf = title_font.render(title_text, True, MENU_OFF_WHITE)
     surface.blit(title_surf, (margin_x, y_top))
 
     rule_y = y_top + title_surf.get_height() + 5
     pygame.draw.line(surface, accent_color, (margin_x, rule_y), (margin_x + 96, rule_y), 2)
-    pygame.draw.line(surface, (36, 44, 58), (margin_x + 102, rule_y), (MOBILE_WIDTH - margin_x, rule_y), 1)
+    pygame.draw.line(surface, (48, 58, 76), (margin_x + 102, rule_y), (MOBILE_WIDTH - margin_x, rule_y), 1)
 
-    sub_surf = sub_font.render(subtitle_text, True, (148, 156, 170))
+    sub_surf = sub_font.render(subtitle_text, True, (186, 193, 204))
     surface.blit(sub_surf, (margin_x, rule_y + 7))
     return rule_y + 7 + sub_surf.get_height()
 
@@ -261,9 +277,9 @@ class MobileActionBar:
                 glow = accent if is_sel else None
                 text_col = MENU_AMBER_CORE if is_sel else MENU_AMBER_WARM
             else:
-                border = MENU_BLOOD_RED if is_sel else (42, 50, 65)
+                border = MENU_BLOOD_RED if is_sel else (52, 62, 78)
                 glow = None
-                text_col = MENU_OFF_WHITE if is_sel else (152, 160, 174)
+                text_col = MENU_OFF_WHITE if is_sel else (182, 190, 204)
             draw_smoked_panel(surface, rect, border_color=border, fill_alpha=215, radius=8, glow_color=glow)
             txt = self.font.render(label, True, text_col)
             surface.blit(txt, (rect.centerx - txt.get_width() // 2, rect.centery - txt.get_height() // 2))

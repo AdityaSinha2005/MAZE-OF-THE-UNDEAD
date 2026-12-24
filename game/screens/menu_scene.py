@@ -30,9 +30,10 @@ from game.screens.base import BaseScreen, ScreenContext
 MENU_BG_BASE: Tuple[int, int, int] = (5, 7, 11)
 MENU_AMBER_WARM: Tuple[int, int, int] = (238, 168, 82)
 MENU_AMBER_CORE: Tuple[int, int, int] = (255, 208, 136)
-MENU_OFF_WHITE: Tuple[int, int, int] = (234, 228, 218)
-MENU_DIM_TEXT: Tuple[int, int, int] = (112, 118, 128)
+MENU_OFF_WHITE: Tuple[int, int, int] = (242, 238, 230)
+MENU_DIM_TEXT: Tuple[int, int, int] = (148, 156, 168)
 MENU_BLOOD_RED: Tuple[int, int, int] = (190, 28, 32)
+TITLE_BLOOD_RED: Tuple[int, int, int] = (165, 30, 36)  # #A51E24 muted blood-red accent
 
 
 def _clamp(value: float, low: float = 0.0, high: float = 1.0) -> float:
@@ -51,6 +52,66 @@ def _load_serif_font(size: int, bold: bool = False) -> pygame.font.Font:
         if path:
             return pygame.font.Font(path, size)
     return pygame.font.SysFont("serif", size, bold=bold)
+
+
+def _load_display_title_font(size: int, bold: bool = True) -> pygame.font.Font:
+    """Load Cinzel Decorative / Cinzel or classic Roman carved display serif fallback."""
+    for name in (
+        "cinzeldecorative",
+        "cinzel",
+        "trajanpro",
+        "palatinolinotype",
+        "bookantiqua",
+        "georgia",
+    ):
+        path = pygame.font.match_font(name, bold=bold)
+        if path:
+            return pygame.font.Font(path, size)
+    return pygame.font.SysFont("serif", size, bold=bold)
+
+
+def _load_menu_serif_font(size: int, bold: bool = False) -> pygame.font.Font:
+    """Load Cormorant Garamond or Garamond literary serif for menu items."""
+    for name in ("cormorantgaramond", "cormorant", "garamond", "palatinolinotype", "georgia"):
+        path = pygame.font.match_font(name, bold=bold)
+        if path:
+            return pygame.font.Font(path, size)
+    return pygame.font.SysFont("serif", size, bold=bold)
+
+
+def _load_subtitle_sans_font(size: int, bold: bool = False) -> pygame.font.Font:
+    """Load Montserrat Medium or clean geometric sans fallback for uppercase subtitle."""
+    for name in (
+        "montserratmedium",
+        "montserrat",
+        "centurygothic",
+        "segoeuisemibold",
+        "segoeui",
+    ):
+        path = pygame.font.match_font(name, bold=bold)
+        if path:
+            return pygame.font.Font(path, size)
+    return pygame.font.SysFont("sans", size, bold=bold)
+
+
+def _render_tracked_text(
+    font: pygame.font.Font,
+    text: str,
+    color: Tuple[int, int, int],
+    tracking: int = 0,
+) -> pygame.Surface:
+    """Render crisp text with fine letter-spacing (kerning/tracking)."""
+    if tracking <= 0 or len(text) <= 1:
+        return font.render(text, True, color)
+    glyphs = [font.render(ch, True, color) for ch in text]
+    total_w = sum(g.get_width() for g in glyphs) + tracking * (len(glyphs) - 1)
+    max_h = max(g.get_height() for g in glyphs)
+    surf = pygame.Surface((max(1, total_w), max(1, max_h)), pygame.SRCALPHA)
+    cx = 0
+    for g in glyphs:
+        surf.blit(g, (cx, 0))
+        cx += g.get_width() + tracking
+    return surf
 
 
 def _make_soft_puff(width: int, height: int, color: Tuple[int, int, int], max_alpha: int) -> pygame.Surface:
@@ -125,6 +186,7 @@ class Particles:
 
     def __init__(self, count: int = 85, seed: int = 42) -> None:
         rng = random.Random(seed)
+        self._overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
         self.specks: List[dict] = []
         for _ in range(count):
             self.specks.append(
@@ -153,7 +215,7 @@ class Particles:
     def draw(self, surface: pygame.Surface, flashlight: "Flashlight", global_alpha: float) -> None:
         if global_alpha <= 0.02 or flashlight.effective_power <= 0.04:
             return
-        overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        self._overlay.fill((0, 0, 0, 0))
         for s in self.specks:
             lit = flashlight.illumination_at(s["x"], s["y"])
             # Keep darkness pitch-black: hide specks outside the warm beam
@@ -163,12 +225,12 @@ class Particles:
             if alpha <= 4:
                 continue
             pygame.draw.circle(
-                overlay,
+                self._overlay,
                 (*MENU_AMBER_CORE, min(210, alpha)),
                 (int(s["x"]), int(s["y"])),
                 s["r"],
             )
-        surface.blit(overlay, (0, 0))
+        surface.blit(self._overlay, (0, 0))
 
 
 class Flashlight:
@@ -370,6 +432,105 @@ class Flashlight:
         surface.blit(full_haze, (0, 0))
 
 
+def _apply_vertical_gradient(
+    text_surf: pygame.Surface,
+    top_col: Tuple[int, int, int],
+    mid_col: Tuple[int, int, int],
+    bot_col: Tuple[int, int, int],
+) -> pygame.Surface:
+    """Apply a crisp vertical metallic/crimson gradient strictly onto glyph pixels."""
+    w, h = text_surf.get_size()
+    if w <= 0 or h <= 0:
+        return text_surf
+    grad = pygame.Surface((w, h), pygame.SRCALPHA)
+    half_h = max(1, h // 2)
+    for y in range(h):
+        if y < half_h:
+            t = y / half_h
+            col = (
+                int(top_col[0] + (mid_col[0] - top_col[0]) * t),
+                int(top_col[1] + (mid_col[1] - top_col[1]) * t),
+                int(top_col[2] + (mid_col[2] - top_col[2]) * t),
+            )
+        else:
+            t = (y - half_h) / max(1, h - half_h)
+            col = (
+                int(mid_col[0] + (bot_col[0] - mid_col[0]) * t),
+                int(mid_col[1] + (bot_col[1] - mid_col[1]) * t),
+                int(mid_col[2] + (bot_col[2] - mid_col[2]) * t),
+            )
+        pygame.draw.line(grad, (*col, 255), (0, y), (w - 1, y))
+    out = text_surf.copy()
+    out.blit(grad, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+    return out
+
+
+def _render_gothic_segment(
+    font_cap: pygame.font.Font,
+    font_rest: pygame.font.Font,
+    first_ch: str,
+    rest_text: str,
+    top_col: Tuple[int, int, int],
+    mid_col: Tuple[int, int, int],
+    bot_col: Tuple[int, int, int],
+    tracking: int = 3,
+    flared_cap: bool = True,
+) -> Tuple[pygame.Surface, int]:
+    """Render a Gothic drop-cap segment with flared upper-left horn & vertical gradient."""
+    white = (255, 255, 255)
+    cap_pad_x = int(font_cap.get_height() * 0.22) if flared_cap else 0
+    cap_pad_top = int(font_cap.get_height() * 0.14) if flared_cap else 0
+
+    cap_raw = font_cap.render(first_ch, True, white)
+    rest_raw = _render_tracked_text(font_rest, rest_text, white, tracking=tracking) if rest_text else None
+
+    # Find exact top-left ink corner of cap_raw so any Gothic serif spur merges seamlessly
+    ink_x, ink_y = 0, 0
+    found_ink = False
+    cw_raw, ch_raw = cap_raw.get_size()
+    for py in range(ch_raw):
+        for px in range(cw_raw // 2):
+            if cap_raw.get_at((px, py)).a > 128:
+                ink_x, ink_y = px, py
+                found_ink = True
+                break
+        if found_ink:
+            break
+
+    cap_asc = font_cap.get_ascent()
+    rest_asc = font_rest.get_ascent()
+    baseline_y = cap_pad_top + cap_asc
+    cap_y = cap_pad_top
+    rest_y = baseline_y - rest_asc
+
+    total_w = cap_pad_x + cap_raw.get_width() + (tracking + rest_raw.get_width() if rest_raw else 0)
+    total_h = max(cap_y + cap_raw.get_height(), (rest_y + rest_raw.get_height()) if rest_raw else 0) + 2
+
+    canvas = pygame.Surface((max(1, total_w), max(1, total_h)), pygame.SRCALPHA)
+    canvas.blit(cap_raw, (cap_pad_x, cap_y))
+
+    # Sleek, needle-sharp Cinzel-Decorative spur tapering seamlessly from the top-left serif
+    if flared_cap and found_ink and first_ch in ("M", "T"):
+        sx = cap_pad_x + ink_x
+        sy = cap_y + ink_y
+        spur_w = max(8, int(font_cap.get_height() * 0.16))
+        spur_h = max(6, int(font_cap.get_height() * 0.13))
+        tip = (max(0, sx - spur_w), max(0, sy - spur_h))
+        pts = [
+            tip,
+            (sx + 4, sy + 1),
+            (sx + 2, sy + max(3, spur_h // 2)),
+            (max(0, sx - int(spur_w * 0.42)), sy - int(spur_h * 0.35)),
+        ]
+        pygame.draw.polygon(canvas, (255, 255, 255, 255), pts)
+
+    if rest_raw is not None:
+        canvas.blit(rest_raw, (cap_pad_x + cap_raw.get_width() + tracking, rest_y))
+
+    shaded = _apply_vertical_gradient(canvas, top_col, mid_col, bot_col)
+    return shaded, cap_pad_x
+
+
 class TitleCard:
     """Worn Georgia serif title with interior-masked distress, fade-in, and micro-glitch."""
 
@@ -393,63 +554,121 @@ class TitleCard:
             self._cached_mobile_surface = self._build_distressed_title(mobile=True)
 
     def _build_distressed_title(self, mobile: bool = False) -> pygame.Surface:
-        font_lg = _load_serif_font(42 if mobile else 62, bold=True)
-        font_tag = _load_serif_font(11 if mobile else 15, bold=False)
+        cap_sz = 46 if mobile else 72
+        rest_sz = 36 if mobile else 56
+        undead_sz = 39 if mobile else 60
+        font_cap = _load_display_title_font(cap_sz, bold=True)
+        font_rest = _load_display_title_font(rest_sz, bold=True)
+        font_undead = _load_display_title_font(undead_sz, bold=True)
+        font_tag = _load_subtitle_sans_font(10 if mobile else 13, bold=True)
 
-        line1 = font_lg.render("MAZE OF", True, MENU_OFF_WHITE)
-        line2 = font_lg.render("THE UNDEAD", True, MENU_OFF_WHITE)
-        glow1 = font_lg.render("MAZE OF", True, MENU_BLOOD_RED)
-        glow2 = font_lg.render("THE UNDEAD", True, MENU_BLOOD_RED)
+        track = 2 if mobile else 3
+        ivory_cols = ((246, 242, 236), (222, 216, 208), (154, 148, 140))
+        blood_cols = ((222, 44, 48), (180, 26, 30), (112, 14, 18))
 
-        tag_text = (
-            "ESCAPE THE DARKNESS. SURVIVE THE MAZE."
-            if mobile
-            else "E S C A P E   T H E   D A R K N E S S .   S U R V I V E   T H E   M A Z E ."
+        # Line 1: drop-cap "M" + "AZE OF" (aged silver-ivory)
+        w1, w1_pad = _render_gothic_segment(font_cap, font_rest, "M", "AZE OF", *ivory_cols, tracking=track, flared_cap=True)
+
+        # Line 2: drop-cap "T" + "HE" (ivory) + "  " + "UNDEAD" (deep blood-red metallic)
+        w2_the, w2_pad = _render_gothic_segment(font_cap, font_rest, "T", "HE", *ivory_cols, tracking=track, flared_cap=True)
+        w2_undead, _ = _render_gothic_segment(font_undead, font_undead, "U", "NDEAD", *blood_cols, tracking=track, flared_cap=False)
+
+        gap_words = 14 if mobile else 22
+        line2_w = w2_the.get_width() + gap_words + w2_undead.get_width()
+        line2_h = max(w2_the.get_height(), w2_undead.get_height())
+        line2_surf = pygame.Surface((line2_w, line2_h), pygame.SRCALPHA)
+        line2_surf.blit(w2_the, (0, 0))
+        undead_y = w2_the.get_height() - w2_undead.get_height()
+        line2_surf.blit(w2_undead, (w2_the.get_width() + gap_words, max(0, undead_y)))
+
+        # Center Line 1 optically above Line 2
+        align_x1 = max(10, (line2_w - w1.get_width()) // 2 - (4 if not mobile else 2))
+        align_x2 = 8
+
+        tag_text = "ESCAPE THE DARKNESS. SURVIVE THE MAZE."
+        tag = _render_tracked_text(
+            font_tag,
+            tag_text,
+            (226, 224, 220),
+            tracking=1 if mobile else 3,
         )
-        tag = font_tag.render(tag_text, True, (164, 158, 150) if mobile else (152, 146, 140))
 
-        w = max(line1.get_width(), line2.get_width(), tag.get_width()) + 30
-        h = line1.get_height() + line2.get_height() + tag.get_height() + 50
-        surf = pygame.Surface((w, h), pygame.SRCALPHA)
+        content_w = max(align_x1 + w1.get_width(), align_x2 + line2_w, tag.get_width()) + 24
+        y1 = 4
+        y2 = y1 + w1.get_height() - (6 if mobile else 10)
+        div_y = y2 + line2_h + (12 if mobile else 16)
+        tag_y = div_y + (16 if mobile else 20)
+        total_h = tag_y + tag.get_height() + 12
 
-        # Subtle blood-red glow strictly hugging the glyphs
-        for dx, dy in ((-2, 0), (2, 0), (0, -1), (0, 2)):
-            g1 = glow1.copy()
-            g1.set_alpha(38)
-            g2 = glow2.copy()
-            g2.set_alpha(44)
-            surf.blit(g1, (10 + dx, 8 + dy))
-            surf.blit(g2, (10 + dx, 8 + line1.get_height() + 4 + dy))
+        surf = pygame.Surface((content_w, total_h), pygame.SRCALPHA)
 
-        # Build crisp text layer and chip away worn texture strictly INSIDE letter alpha
-        text_layer = pygame.Surface((w, h), pygame.SRCALPHA)
-        text_layer.blit(line1, (10, 8))
-        text_layer.blit(line2, (10, 8 + line1.get_height() + 4))
+        # Subtle dark drop shadow behind carved letters
+        shad1 = _apply_vertical_gradient(w1, (6, 4, 5), (6, 4, 5), (6, 4, 5))
+        shad2 = _apply_vertical_gradient(line2_surf, (8, 3, 4), (8, 3, 4), (8, 3, 4))
+        surf.blit(shad1, (align_x1 + 2, y1 + 3))
+        surf.blit(shad2, (align_x2 + 2, y2 + 3))
 
-        # Apply weathered print speckles & micro-chips only to opaque letter pixels
-        wear_mask = pygame.Surface((w, h), pygame.SRCALPHA)
+        # Subtle crimson aura behind "UNDEAD" only
+        undead_glow = _apply_vertical_gradient(w2_undead, (195, 28, 34), (160, 20, 24), (120, 14, 18))
+        undead_glow.set_alpha(46)
+        surf.blit(undead_glow, (align_x2 + w2_the.get_width() + gap_words, y2 + max(0, undead_y)))
+
+        # Crisp main title layers with faint stone texture inside letters
+        text_layer = pygame.Surface((content_w, total_h), pygame.SRCALPHA)
+        text_layer.blit(w1, (align_x1, y1))
+        text_layer.blit(line2_surf, (align_x2, y2))
+
+        wear_mask = pygame.Surface((content_w, total_h), pygame.SRCALPHA)
         wear_mask.fill((255, 255, 255, 255))
         rng = random.Random(515)
-        text_band_h = line1.get_height() + line2.get_height() + 14
-        for _ in range(180):
-            sx = rng.randint(10, w - 20)
-            sy = rng.randint(8, text_band_h)
-            ex = sx + rng.randint(-10, 10)
-            ey = sy + rng.randint(-3, 4)
-            alpha_cut = rng.randint(135, 225)
-            pygame.draw.line(wear_mask, (255, 255, 255, alpha_cut), (sx, sy), (ex, ey), 1)
-        for _ in range(260):
-            px = rng.randint(10, w - 20)
-            py = rng.randint(8, text_band_h)
-            wear_mask.set_at((px, py), (255, 255, 255, rng.randint(110, 210)))
-
-        # Multiply alpha so distress stays 100% inside the letterforms (no stray whiskers!)
+        for _ in range(75):
+            sx = rng.randint(6, content_w - 10)
+            sy = rng.randint(y1, y2 + line2_h)
+            pygame.draw.line(
+                wear_mask,
+                (255, 255, 255, rng.randint(226, 246)),
+                (sx, sy),
+                (sx + rng.randint(-6, 6), sy + rng.randint(-2, 2)),
+                1,
+            )
         text_layer.blit(wear_mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
         surf.blit(text_layer, (0, 0))
 
-        # Spaced capitals tagline cleanly below title (no extra horizontal bar)
-        tag_y = 8 + line1.get_height() + line2.get_height() + 22
-        surf.blit(tag, (10, tag_y))
+        # Centered symmetrical tapered crimson divider + 4-point Gothic compass diamond
+        span_center = align_x2 + line2_w // 2
+        div_half = min(content_w // 2 - 12, (line2_w // 2) + (4 if mobile else 12))
+        for dx in range(-div_half, div_half + 1):
+            t = 1.0 - abs(dx) / max(1, div_half)
+            alpha = int(215 * (t ** 1.25))
+            if alpha > 2:
+                surf.set_at((span_center + dx, div_y), (188, 28, 34, alpha))
+                surf.set_at((span_center + dx, div_y + 1), (138, 18, 24, alpha // 2))
+
+        # Ornate crimson diamond emblem centered on the divider
+        d_rad = 6 if mobile else 8
+        diamond = [
+            (span_center, div_y - d_rad),
+            (span_center + d_rad, div_y),
+            (span_center, div_y + d_rad),
+            (span_center - d_rad, div_y),
+        ]
+        pygame.draw.polygon(surf, (186, 28, 34, 235), diamond)
+        inner_r = max(2, d_rad // 2)
+        pygame.draw.polygon(
+            surf,
+            (12, 8, 10, 240),
+            [
+                (span_center, div_y - inner_r),
+                (span_center + inner_r, div_y),
+                (span_center, div_y + inner_r),
+                (span_center - inner_r, div_y),
+            ],
+        )
+        pygame.draw.circle(surf, (235, 65, 70, 240), (span_center, div_y), 1)
+
+        # Wide-tracked uppercase subtitle centered cleanly under the emblem
+        tag_x = max(8, span_center - tag.get_width() // 2)
+        surf.blit(tag, (tag_x, tag_y))
         return surf
 
     def reset(self) -> None:
@@ -512,11 +731,71 @@ class MenuList:
         ]
         self.selected_index: int = 0
         self.alpha: float = 0.0
-        self.item_spacing: int = 56
-        self._font = _load_serif_font(27, bold=False)
-        self._font_active = _load_serif_font(29, bold=True)
+        self.item_spacing: int = 58
+        self._font = _load_menu_serif_font(31, bold=False)
+        self._font_active = _load_menu_serif_font(33, bold=True)
         self._anim_weights: List[float] = [1.0 if i == 0 else 0.0 for i in range(len(self.items))]
         self._hit_rects: List[pygame.Rect] = self._build_hit_rects()
+        self._active_glow = self._build_active_glow()
+        self._chevron_tex = self._build_chevron_tex()
+        self._divider_tex = self._build_tapered_divider(290)
+        self._text_cache: dict[tuple[str, bool, Tuple[int, int, int]], pygame.Surface] = {}
+
+    def _get_item_surface(self, label: str, is_bold: bool, color: Tuple[int, int, int]) -> pygame.Surface:
+        key = (label, is_bold, color)
+        surf = self._text_cache.get(key)
+        if surf is None:
+            if len(self._text_cache) >= 96:
+                self._text_cache.clear()
+            font = self._font_active if is_bold else self._font
+            surf = _render_tracked_text(font, label, color, tracking=1)
+            self._text_cache[key] = surf
+        return surf
+
+    def _build_chevron_tex(self) -> pygame.Surface:
+        """Build sharp deep-red beveled chevron '>' with subtle crimson outer glow."""
+        cw, ch = 36, 36
+        surf = pygame.Surface((cw, ch), pygame.SRCALPHA)
+        pts = [(11, 9), (24, 18), (11, 27), (15, 18)]
+        # Soft outer bloom behind arrowhead
+        glow = pygame.Surface((cw, ch), pygame.SRCALPHA)
+        for rad, alpha in ((11, 32), (8, 52), (5, 78)):
+            pygame.draw.circle(glow, (220, 28, 34, alpha), (17, 18), rad)
+        surf.blit(glow, (0, 0))
+        pygame.draw.polygon(surf, (228, 36, 44, 255), pts)
+        pygame.draw.line(surf, (255, 110, 115, 220), (11, 9), (23, 18), 1)
+        return surf
+
+    def _build_tapered_divider(self, width: int) -> pygame.Surface:
+        """Build tapered crimson glow divider matching the reference menu underline."""
+        bar = pygame.Surface((width, 9), pygame.SRCALPHA)
+        mid = width * 0.36
+        for x in range(width):
+            dist = abs(x - mid) / (width * 0.64)
+            t = max(0.0, 1.0 - dist) ** 1.35
+            if t > 0.01:
+                bar.set_at((x, 4), (210, 32, 38, int(230 * t)))
+                bar.set_at((x, 3), (175, 24, 30, int(90 * t)))
+                bar.set_at((x, 5), (175, 24, 30, int(90 * t)))
+                bar.set_at((x, 2), (140, 18, 22, int(35 * t)))
+                bar.set_at((x, 6), (140, 18, 22, int(35 * t)))
+        return bar
+
+    def _build_active_glow(self) -> pygame.Surface:
+        """Build a very subtle atmospheric horizontal crimson/amber bloom for active item."""
+        gw, gh = 260, 44
+        small = pygame.Surface((65, 11), pygame.SRCALPHA)
+        for y in range(11):
+            ny = (y - 5.0) / 5.0
+            for x in range(65):
+                nx = (x - 32.0) / 32.0
+                d = math.hypot(nx * 0.85, ny * 1.15)
+                if d < 1.0:
+                    fall = (0.5 + 0.5 * math.cos(math.pi * d)) ** 2.0
+                    a = int(34 * fall)
+                    if a > 0:
+                        small.set_at((x, y), (*TITLE_BLOOD_RED, a))
+        return pygame.transform.smoothscale(small, (gw, gh))
 
     def _build_hit_rects(self) -> List[pygame.Rect]:
         ox, oy = self.origin
@@ -531,7 +810,7 @@ class MenuList:
             return
         self.is_mobile = is_mobile
         self.origin = self.mobile_origin if is_mobile else self.desktop_origin
-        self.item_spacing = 54 if is_mobile else 56
+        self.item_spacing = 54 if is_mobile else 58
         self._hit_rects = self._build_hit_rects()
 
     def reset(self) -> None:
@@ -598,26 +877,38 @@ class MenuList:
             g = int(MENU_DIM_TEXT[1] + (MENU_OFF_WHITE[1] - MENU_DIM_TEXT[1]) * w)
             b = int(MENU_DIM_TEXT[2] + (MENU_OFF_WHITE[2] - MENU_DIM_TEXT[2]) * w)
 
-            font = self._font_active if w > 0.5 else self._font
-            txt_surf = font.render(label, True, (r, g, b))
+            txt_surf = self._get_item_surface(label, w > 0.5, (r, g, b))
             if self.alpha < 0.99:
+                txt_surf = txt_surf.copy()
                 txt_surf.set_alpha(int(255 * _clamp(self.alpha)))
 
             draw_x = ox + shift_x
+
+            # Very subtle glow behind the active menu option
+            if w > 0.08:
+                glow = self._active_glow.copy()
+                glow.set_alpha(int(255 * w * _clamp(self.alpha)))
+                surface.blit(glow, (draw_x - 24, y + txt_surf.get_height() // 2 - glow.get_height() // 2))
+
+            # Glowing deep-red chevron '>' beside the active option
+            if w > 0.05:
+                chev = self._chevron_tex.copy()
+                chev.set_alpha(int(255 * _ease_out_cubic(w) * _clamp(self.alpha)))
+                cx_off = int(-34 + 4 * (1.0 - _ease_out_cubic(w)))
+                cy_mid = y + txt_surf.get_height() // 2 - chev.get_height() // 2
+                surface.blit(chev, (draw_x + cx_off, cy_mid))
+
             surface.blit(txt_surf, (draw_x, y))
 
+            # Tapered crimson glow divider below active option (and faint bottom anchor on Exit)
             if w > 0.04:
-                line_len = int(txt_surf.get_width() * _ease_out_cubic(w))
-                line_alpha = int(230 * w * _clamp(self.alpha))
-                line_surf = pygame.Surface((max(2, line_len + 14), 4), pygame.SRCALPHA)
-                pygame.draw.line(
-                    line_surf,
-                    (*MENU_BLOOD_RED, line_alpha),
-                    (0, 2),
-                    (line_len, 2),
-                    2,
-                )
-                surface.blit(line_surf, (draw_x, y + txt_surf.get_height() + 4))
+                div = self._divider_tex.copy()
+                div.set_alpha(int(255 * _ease_out_cubic(w) * _clamp(self.alpha)))
+                surface.blit(div, (draw_x - 24, y + txt_surf.get_height() + 2))
+            elif i == len(self.items) - 1:
+                div_dim = self._divider_tex.copy()
+                div_dim.set_alpha(int(72 * _clamp(self.alpha)))
+                surface.blit(div_dim, (draw_x - 10, y + txt_surf.get_height() + 2))
 
 
 class MainMenuScreen(BaseScreen):
@@ -643,9 +934,11 @@ class MainMenuScreen(BaseScreen):
         self._heartbeat_timer: float = 1.0
         self._rng = random.Random(707)
 
-        # Hidden zombies in receding corridor / alcoves with crooked poses
+        # Hidden zombies/ghosts lurking along the receding corridor (sorted back-to-front)
         self._zombies = [
+            {"x": 848.0, "y": 444.0, "scale": 0.34, "phase": 1.3, "tilt": 0.18},
             {"x": 968.0, "y": 465.0, "scale": 0.42, "phase": 0.4, "tilt": -0.14},
+            {"x": 1044.0, "y": 478.0, "scale": 0.50, "phase": 3.1, "tilt": 0.15},
             {"x": 772.0, "y": 488.0, "scale": 0.56, "phase": 2.1, "tilt": 0.16},
             {"x": 1126.0, "y": 532.0, "scale": 0.72, "phase": 4.0, "tilt": -0.12},
         ]
@@ -804,30 +1097,30 @@ class MainMenuScreen(BaseScreen):
         far_rect = pygame.Rect(vx - 60, vy - 55, 120, 125)
         pygame.draw.rect(surf, (4, 6, 10), far_rect)
 
-        # Softly tapered crooked wedge of dim warm light spilling onto the far floor
+        # Softly tapered warm light spilling onto the far stone floor + wet floor shimmer
         spill_surf = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
-        spill_base = (145, 122, 88) if lit else (92, 80, 62)
-        for step in range(5):
-            reach = 45 + step * 28
-            alpha = 46 - step * 8
+        spill_base = (182, 146, 94) if lit else (128, 102, 68)
+        for step in range(7):
+            reach = 48 + step * 38
+            alpha = max(6, 56 - step * 8)
             pygame.draw.polygon(
                 spill_surf,
                 (*spill_base, alpha),
                 [
-                    (vx + 2, vy + 64),
+                    (vx + 1, vy + 64),
                     (vx + 13, vy + 64),
-                    (vx + 32 + step * 9, vy + 64 + reach),
-                    (vx - 10 - step * 5, vy + 64 + reach),
+                    (vx + 36 + step * 11, vy + 64 + reach),
+                    (vx - 14 - step * 6, vy + 64 + reach),
                 ],
             )
         surf.blit(spill_surf, (0, 0))
-        # Door frame + slightly ajar angled door slab leaving a glowing crack on the right
+        # Door frame + bright warm doorway slit
         frame_rect = pygame.Rect(vx - 14, vy - 18, 28, 82)
         pygame.draw.rect(surf, (18, 17, 18), frame_rect)
         pygame.draw.polygon(
             surf,
-            (96, 86, 68) if not lit else (128, 110, 84),
-            [(vx + 4, vy - 14), (vx + 12, vy - 16), (vx + 12, vy + 64), (vx + 4, vy + 62)],
+            (224, 192, 134) if not lit else (245, 214, 152),
+            [(vx + 3, vy - 14), (vx + 13, vy - 16), (vx + 13, vy + 64), (vx + 3, vy + 62)],
         )
         # Heavy door panel swung slightly inward
         pygame.draw.polygon(
@@ -930,7 +1223,7 @@ class MainMenuScreen(BaseScreen):
 
             # Faint blood-red eyes appearing and fading in the dark
             blink = max(0.0, math.sin(self.anim_time * 0.85 + z["phase"]) * 0.55 + 0.35)
-            eye_alpha = int((60 * blink + 170 * lit) * global_alpha)
+            eye_alpha = int((85 * blink + 170 * lit) * global_alpha)
             if eye_alpha > 8:
                 hx_off = int(tilt * 34 * sc)
                 eye_y = py - int(10 * sc)

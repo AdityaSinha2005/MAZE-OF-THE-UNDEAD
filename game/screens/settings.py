@@ -25,9 +25,9 @@ from game.screens.menu_scene import (
     _load_serif_font,
 )
 
-_SLATE_MUTED: Tuple[int, int, int] = (168, 174, 184)
+_SLATE_MUTED: Tuple[int, int, int] = (192, 198, 208)
 _GLASS_BG: Tuple[int, int, int] = (10, 14, 21)
-_GLASS_BORDER: Tuple[int, int, int] = (36, 46, 62)
+_GLASS_BORDER: Tuple[int, int, int] = (48, 60, 78)
 
 
 def _load_sans(size: int, bold: bool = False) -> pygame.font.Font:
@@ -46,6 +46,7 @@ class SettingsScreen(BaseScreen):
     def __init__(self) -> None:
         self.return_screen: str = "MAIN_MENU"
         self.fade_time: float = 0.0
+        self.selected_row: int = 0
         self.hovered_row: Optional[int] = None
         self.hover_back: bool = False
 
@@ -133,6 +134,7 @@ class SettingsScreen(BaseScreen):
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             for idx, rect in enumerate(rows):
                 if rect.collidepoint(event.pos):
+                    self.selected_row = idx
                     self._toggle_index(idx, ctx)
                     return None
             if ctx.is_mobile:
@@ -143,9 +145,21 @@ class SettingsScreen(BaseScreen):
                 ctx.sound.play("menu_move")
                 return self.return_screen
 
-        if event.type == pygame.KEYDOWN and event.key in (pygame.K_ESCAPE, pygame.K_RETURN):
-            ctx.sound.play("menu_move")
-            return self.return_screen
+        if event.type == pygame.KEYDOWN:
+            if event.key in (pygame.K_UP, pygame.K_w):
+                self.selected_row = (self.selected_row - 1) % 5
+                ctx.sound.play("menu_move")
+                return None
+            if event.key in (pygame.K_DOWN, pygame.K_s):
+                self.selected_row = (self.selected_row + 1) % 5
+                ctx.sound.play("menu_move")
+                return None
+            if event.key == pygame.K_SPACE:
+                self._toggle_index(self.selected_row, ctx)
+                return None
+            if event.key in (pygame.K_ESCAPE, pygame.K_RETURN):
+                ctx.sound.play("menu_move")
+                return self.return_screen
         return None
 
     def update(self, dt: float, mouse_pos: tuple[int, int], ctx: ScreenContext) -> Optional[str]:
@@ -160,6 +174,7 @@ class SettingsScreen(BaseScreen):
                 self.hovered_row = idx
                 break
         if self.hovered_row is not None and self.hovered_row != prev_row:
+            self.selected_row = self.hovered_row
             ctx.sound.play("menu_move")
 
         if ctx.is_mobile:
@@ -197,7 +212,7 @@ class SettingsScreen(BaseScreen):
             ("Retro Scanlines", "Subtle CRT overlay effect", s.scanlines_enabled),
         ]
         for idx, (rect, (title, desc, enabled)) in enumerate(zip(self._m_row_rects, rows)):
-            hov = self.hovered_row == idx
+            hov = self.hovered_row == idx or self.selected_row == idx
             draw_smoked_panel(surface, rect, border_color=(76, 88, 108) if hov else _GLASS_BORDER, fill_alpha=220, radius=8)
             surface.blit(self._font_row.render(title, True, MENU_OFF_WHITE), (rect.x + 14, rect.y + 14))
             surface.blit(self._font_desc.render(desc, True, _SLATE_MUTED), (rect.x + 14, rect.y + 42))
@@ -222,9 +237,9 @@ class SettingsScreen(BaseScreen):
 
         # Centered Header
         t_main = self._font_title.render("Settings", True, MENU_OFF_WHITE)
-        t_shad = self._font_title.render("Settings", True, (92, 16, 20))
+        t_shad = self._font_title.render("Settings", True, (112, 18, 22))
         tx = self.panel_rect.x
-        surface.blit(t_shad, (tx + 2, 53))
+        surface.blit(t_shad, (tx + 1, 52))
         surface.blit(t_main, (tx, 50))
         sub = self._font_sub.render("Configure audio, visual atmosphere, and gameplay overlays.", True, _SLATE_MUTED)
         surface.blit(sub, (tx, 114))
@@ -246,7 +261,7 @@ class SettingsScreen(BaseScreen):
         ]
 
         for idx, (rect, (title, desc, enabled)) in enumerate(zip(self.row_rects, rows)):
-            is_hover = self.hovered_row == idx
+            is_hover = self.hovered_row == idx or self.selected_row == idx
             row_s = pygame.Surface((rect.width, rect.height), pygame.SRCALPHA)
             bg = (16, 22, 32) if is_hover else (12, 17, 25)
             bd = (72, 84, 102) if is_hover else _GLASS_BORDER
@@ -283,5 +298,5 @@ class SettingsScreen(BaseScreen):
             2,
         )
 
-        hint = self._font_micro.render("Click any option to toggle   ·   Enter / Esc to return", True, (132, 138, 148))
+        hint = self._font_micro.render("Up / Down  Select   ·   Space / Click  Toggle   ·   Enter / Esc  Save & Back", True, (164, 172, 184))
         surface.blit(hint, hint.get_rect(center=(SCREEN_WIDTH // 2, SCREEN_HEIGHT - 56)))

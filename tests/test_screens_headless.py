@@ -116,6 +116,60 @@ class TestScreensHeadless(unittest.TestCase):
         finally:
             pygame.quit()
 
+    def test_responsive_breakpoints_settings_scanlines_and_state_preservation(self) -> None:
+        app = GameApp()
+        try:
+            # 1. Verify mobile, tablet portrait/landscape, laptop, desktop & large monitor breakpoints
+            matrix = [
+                (390, 844, True, (540, 960)),
+                (768, 1024, True, (540, 960)),
+                (1024, 768, False, (1440, 900)),
+                (1366, 768, False, (1440, 900)),
+                (1440, 900, False, (1440, 900)),
+                (2560, 1440, False, (1440, 900)),
+            ]
+            for w, h, expected_mobile, expected_canvas in matrix:
+                pygame.event.post(pygame.event.Event(pygame.VIDEORESIZE, w=w, h=h))
+                app.step_frame(0.016)
+                self.assertEqual(app.ctx.is_mobile, expected_mobile, f"Failed for {w}x{h}")
+                self.assertEqual(app.ctx.canvas_size, expected_canvas, f"Canvas mismatch for {w}x{h}")
+
+            # 2. Settings keyboard navigation & Retro Scanlines toggle actually renders
+            app.transition("SETTINGS_FROM_MENU")
+            settings = app.settings_screen
+            self.assertFalse(app.ctx.settings.scanlines_enabled)
+            for _ in range(4):
+                settings.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_DOWN), app.ctx)
+            self.assertEqual(settings.selected_row, 4)
+            settings.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE), app.ctx)
+            self.assertTrue(app.ctx.settings.scanlines_enabled)
+            app.step_frame(0.05)
+
+            # 3. Gameplay -> Visualizer -> Back preserves mid-run score & progress
+            app.transition("START_NEW_RUN")
+            app.ctx.run_state.score = 250
+            saved_crystals = app.ctx.run_state.crystals_remaining
+            app.transition("VISUALIZER")
+            self.assertEqual(app.visualizer_screen.return_screen, "GAMEPLAY")
+            back = app.visualizer_screen.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE), app.ctx)
+            self.assertEqual(back, "GAMEPLAY")
+            app.transition("GAMEPLAY")
+            self.assertEqual(app.ctx.run_state.score, 250)
+            self.assertEqual(app.ctx.run_state.crystals_remaining, saved_crystals)
+
+            # 4. Visualizer handles unreachable target ("No Path") gracefully
+            vis = app.visualizer_screen
+            sx, sy = vis.start
+            for dc, dr in ((0, -1), (1, 0), (0, 1), (-1, 0)):
+                nc, nr = sx + dc, sy + dr
+                if 0 <= nc < vis.maze.cols and 0 <= nr < vis.maze.rows:
+                    vis.maze.grid[nr][nc] = 1
+            vis._recompute_paths()
+            vis.step_idx = vis._max_steps()
+            vis.draw(app.canvas, app.ctx)
+        finally:
+            pygame.quit()
+
 
 if __name__ == "__main__":
     unittest.main()

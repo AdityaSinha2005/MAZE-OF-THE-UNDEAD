@@ -36,10 +36,10 @@ from game.screens.menu_scene import (
 )
 
 # Dark horror lab palette (cohesive with Main Menu & How to Play)
-_COOL_BLUE: Tuple[int, int, int] = (96, 168, 228)
-_SLATE_MUTED: Tuple[int, int, int] = (172, 178, 188)
+_COOL_BLUE: Tuple[int, int, int] = (108, 178, 236)
+_SLATE_MUTED: Tuple[int, int, int] = (194, 200, 210)
 _GLASS_BG: Tuple[int, int, int] = (10, 14, 21)
-_GLASS_BORDER: Tuple[int, int, int] = (36, 46, 62)
+_GLASS_BORDER: Tuple[int, int, int] = (48, 60, 78)
 
 # Tasteful horror-tuned semantic cell colors for the 6-state legend
 _CELL_START_BLUE: Tuple[int, int, int] = (64, 132, 208)      # Blue: Zombie Start
@@ -137,7 +137,7 @@ class _TextActionBar:
             is_hover = aid == self.hovered_id
             is_primary = aid == "START"
 
-            base_col = (146, 152, 164)
+            base_col = (174, 182, 194)
             lit_col = MENU_AMBER_WARM if (is_primary and playing) else MENU_OFF_WHITE
             r = int(base_col[0] + (lit_col[0] - base_col[0]) * w)
             g = int(base_col[1] + (lit_col[1] - base_col[1]) * w)
@@ -522,11 +522,13 @@ class AlgorithmVisualizerScreen(BaseScreen):
         pygame.draw.rect(m_bg, (*_GLASS_BORDER, int(160 * fade)), m_bg.get_rect(), width=1, border_radius=6)
         surface.blit(m_bg, m_rect.topleft)
 
+        status_str = "Path Found" if step.found else ("No Path" if step.done else "Searching")
+        status_col = _CELL_PATH_GREEN if step.found else (MENU_BLOOD_RED if step.done else MENU_AMBER_WARM)
         cols_info = [
             ("Nodes Explored", f"{len(step.visited):03d}", MENU_OFF_WHITE),
             ("Path Length", f"{path_len:02d} tiles" if step.done else "...", accent),
             ("Time", f"{exec_ms:.3f} ms", MENU_OFF_WHITE),
-            ("Status", "Path Found" if step.found else "Searching", _CELL_PATH_GREEN if step.found else MENU_AMBER_WARM),
+            ("Status", status_str, status_col),
         ]
         col_w = m_rect.width // 4
         for idx, (lbl, val, col) in enumerate(cols_info):
@@ -616,8 +618,9 @@ class AlgorithmVisualizerScreen(BaseScreen):
         surface.blit(ms, (rect.x + 14, rect.y + 34))
 
         # Status badge top-right
-        st_lbl = "FOUND" if step.found else "SEARCHING"
-        st_s = self._font_micro.render(st_lbl, True, _CELL_PATH_GREEN if step.found else MENU_AMBER_WARM)
+        st_lbl = "FOUND" if step.found else ("NO PATH" if step.done else "SEARCHING")
+        st_col = _CELL_PATH_GREEN if step.found else (MENU_BLOOD_RED if step.done else MENU_AMBER_WARM)
+        st_s = self._font_micro.render(st_lbl, True, st_col)
         surface.blit(st_s, (rect.right - st_s.get_width() - 14, rect.y + 12))
 
         grid_box = pygame.Rect(rect.x + 14, rect.y + 62, rect.width - 28, rect.height - 92)
@@ -720,8 +723,8 @@ class AlgorithmVisualizerScreen(BaseScreen):
 
         # Top title + subtitle
         t_main = self._font_title.render("Pathfinding Lab", True, MENU_OFF_WHITE)
-        t_shad = self._font_title_shadow.render("Pathfinding Lab", True, (92, 16, 20))
-        _blit_crisp(surface, t_shad, (self.MARGIN + 2, 31), fade)
+        t_shad = self._font_title_shadow.render("Pathfinding Lab", True, (112, 18, 22))
+        _blit_crisp(surface, t_shad, (self.MARGIN + 1, 30), fade)
         _blit_crisp(surface, t_main, (self.MARGIN, 28), fade)
 
         sub_txt = (
@@ -782,6 +785,6 @@ class AlgorithmVisualizerScreen(BaseScreen):
         hint = self._font_micro.render(
             "Space Play  ·  Right Step  ·  R Reset  ·  N Maze",
             True,
-            (132, 138, 148),
+            (164, 172, 184),
         )
         _blit_crisp(surface, hint, (SCREEN_WIDTH - self.MARGIN - hint.get_width() - 108, SCREEN_HEIGHT - 60), fade)

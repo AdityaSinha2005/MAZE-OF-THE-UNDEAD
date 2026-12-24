@@ -32,11 +32,11 @@ from game.screens.menu_scene import (
     _load_serif_font,
 )
 
-_COOL_BLUE: Tuple[int, int, int] = (96, 168, 228)
-_SLATE_MUTED: Tuple[int, int, int] = (170, 176, 186)
+_COOL_BLUE: Tuple[int, int, int] = (108, 178, 236)
+_SLATE_MUTED: Tuple[int, int, int] = (192, 198, 208)
 _GLASS_BG: Tuple[int, int, int] = (10, 14, 21)
 _GLASS_BG_ACTIVE: Tuple[int, int, int] = (16, 21, 30)
-_GLASS_BORDER: Tuple[int, int, int] = (38, 48, 64)
+_GLASS_BORDER: Tuple[int, int, int] = (48, 60, 78)
 
 
 def _load_sans(size: int, bold: bool = False) -> pygame.font.Font:
@@ -105,7 +105,7 @@ class _BottomActionBar:
             is_hover = aid == self.hovered_id
             is_primary = aid == "START"
 
-            base_col = (146, 152, 164)
+            base_col = (172, 180, 192)
             lit_col = MENU_AMBER_WARM if is_primary else MENU_OFF_WHITE
             r = int(base_col[0] + (lit_col[0] - base_col[0]) * w)
             g = int(base_col[1] + (lit_col[1] - base_col[1]) * w)
@@ -418,7 +418,7 @@ class AlgorithmLabScreen(BaseScreen):
             self._draw_dfs_icon(surface, (rect.right - 76, rect.y + 20), selected or hovered, fade)
 
         # Title & Description
-        t_s = self._font_card_title.render(title, True, MENU_OFF_WHITE if selected else (196, 200, 208))
+        t_s = self._font_card_title.render(title, True, MENU_OFF_WHITE if selected else (212, 216, 224))
         _blit_crisp(surface, t_s, (rect.x + 28, rect.y + 56), fade)
         pygame.draw.line(
             surface,
@@ -437,13 +437,13 @@ class AlgorithmLabScreen(BaseScreen):
             dot = pygame.Surface((10, 10), pygame.SRCALPHA)
             pygame.draw.circle(dot, (*(accent if selected else (110, 118, 130)), int(235 * fade)), (5, 5), 3)
             surface.blit(dot, (rect.x + 28, ty + 6))
-            ls = self._font_body.render(line, True, MENU_OFF_WHITE if selected else (164, 170, 180))
+            ls = self._font_body.render(line, True, MENU_OFF_WHITE if selected else (188, 194, 206))
             _blit_crisp(surface, ls, (rect.x + 48, ty), fade)
             ty += 32
 
         # Bottom selection status pill
         status_txt = "ACTIVE HUNTER AI" if selected else "CLICK TO SELECT"
-        status_col = accent if selected else (120, 126, 138)
+        status_col = accent if selected else (154, 162, 176)
         st_s = self._font_micro.render(status_txt, True, status_col)
         _blit_crisp(surface, st_s, (rect.x + 28, rect.bottom - 34), fade)
 
@@ -612,8 +612,8 @@ class AlgorithmLabScreen(BaseScreen):
 
         # Title & subtitle
         t_main = self._font_title.render("Choose Your Hunt", True, MENU_OFF_WHITE)
-        t_shad = self._font_title.render("Choose Your Hunt", True, (92, 16, 20))
-        _blit_crisp(surface, t_shad, (self.MARGIN + 2, 41), fade)
+        t_shad = self._font_title.render("Choose Your Hunt", True, (112, 18, 22))
+        _blit_crisp(surface, t_shad, (self.MARGIN + 1, 40), fade)
         _blit_crisp(surface, t_main, (self.MARGIN, 38), fade)
 
         sub = self._font_sub.render(
@@ -678,6 +678,6 @@ class AlgorithmLabScreen(BaseScreen):
         hint = self._font_micro.render(
             "Left / Right  Algorithm   ·   1 / 2 / 3  Difficulty   ·   Enter  Start   ·   Esc  Back",
             True,
-            (132, 138, 148),
+            (164, 172, 184),
         )
         _blit_crisp(surface, hint, (SCREEN_WIDTH - self.MARGIN - hint.get_width(), SCREEN_HEIGHT - 60), fade)

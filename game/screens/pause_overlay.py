@@ -16,8 +16,8 @@ from game.screens.menu_scene import (
 )
 
 _GLASS_BG: Tuple[int, int, int] = (9, 13, 19)
-_GLASS_BORDER: Tuple[int, int, int] = (40, 50, 66)
-_SLATE_MUTED: Tuple[int, int, int] = (158, 164, 174)
+_GLASS_BORDER: Tuple[int, int, int] = (52, 64, 82)
+_SLATE_MUTED: Tuple[int, int, int] = (188, 194, 204)
 
 
 class PauseOverlayScreen(BaseScreen):

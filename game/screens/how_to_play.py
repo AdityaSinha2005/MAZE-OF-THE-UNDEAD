@@ -28,14 +28,14 @@ from game.screens.menu_scene import (
     _load_serif_font,
 )
 
-_COOL_BLUE: Tuple[int, int, int] = (96, 168, 228)
-_COOL_BLUE_DIM: Tuple[int, int, int] = (30, 62, 96)
-_AMBER_DIM: Tuple[int, int, int] = (96, 60, 24)
-_SLATE_MUTED: Tuple[int, int, int] = (170, 176, 186)
+_COOL_BLUE: Tuple[int, int, int] = (108, 178, 236)
+_COOL_BLUE_DIM: Tuple[int, int, int] = (34, 68, 104)
+_AMBER_DIM: Tuple[int, int, int] = (104, 66, 28)
+_SLATE_MUTED: Tuple[int, int, int] = (192, 198, 208)
 _GLASS_BG: Tuple[int, int, int] = (10, 14, 21)
-_GLASS_BORDER: Tuple[int, int, int] = (36, 46, 62)
-_KEY_BG: Tuple[int, int, int] = (16, 21, 30)
-_KEY_BORDER: Tuple[int, int, int] = (64, 74, 92)
+_GLASS_BORDER: Tuple[int, int, int] = (48, 60, 78)
+_KEY_BG: Tuple[int, int, int] = (17, 23, 33)
+_KEY_BORDER: Tuple[int, int, int] = (78, 90, 110)
 
 
 def _load_sans(size: int, bold: bool = False) -> pygame.font.Font:
@@ -66,6 +66,7 @@ class _DustMotes:
 
     def __init__(self, count: int = 58, seed: int = 209) -> None:
         rng = random.Random(seed)
+        self._layer = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
         self.motes: List[dict] = [
             {
                 "x": rng.uniform(0.0, float(SCREEN_WIDTH)),
@@ -88,15 +89,15 @@ class _DustMotes:
     def draw(self, surface: pygame.Surface, lantern_pos: Tuple[float, float], fade: float) -> None:
         if fade <= 0.02:
             return
-        layer = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        self._layer.fill((0, 0, 0, 0))
         lx, ly = lantern_pos
         for m in self.motes:
             dist = math.hypot(m["x"] - lx, m["y"] - ly)
             boost = _clamp(1.0 - dist / 420.0)
             a = int((m["alpha"] * 0.55 + boost * 120) * fade)
             if a > 3:
-                pygame.draw.circle(layer, (*MENU_AMBER_CORE, min(200, a)), (int(m["x"]), int(m["y"])), m["r"])
-        surface.blit(layer, (0, 0))
+                pygame.draw.circle(self._layer, (*MENU_AMBER_CORE, min(200, a)), (int(m["x"]), int(m["y"])), m["r"])
+        surface.blit(self._layer, (0, 0))
 
 
 class _BottomTextNav:
@@ -269,10 +270,9 @@ class HowToPlayScreen(BaseScreen):
     def _build_title(self) -> pygame.Surface:
         font = _load_serif_font(52, bold=True)
         main = font.render("How to Play", True, MENU_OFF_WHITE)
-        shadow = font.render("How to Play", True, (92, 16, 20))
+        shadow = font.render("How to Play", True, (112, 18, 22))
         surf = pygame.Surface((main.get_width() + 12, main.get_height() + 10), pygame.SRCALPHA)
-        # Single crisp drop-shadow (avoids soft halo blur on serif edges)
-        surf.blit(shadow, (2, 3))
+        surf.blit(shadow, (1, 2))
         surf.blit(main, (0, 0))
         return surf
 
@@ -360,6 +360,10 @@ class HowToPlayScreen(BaseScreen):
                 if event.key == pygame.K_ESCAPE:
                     ctx.sound.play("menu_move")
                     return "MAIN_MENU"
+                if event.key in (pygame.K_LEFT, pygame.K_a, pygame.K_RIGHT, pygame.K_d, pygame.K_TAB):
+                    self._m_nav.selected_index = (self._m_nav.selected_index + 1) % len(self._m_nav.items)
+                    ctx.sound.play("menu_move")
+                    return None
                 if event.key in (pygame.K_RETURN, pygame.K_SPACE):
                     ctx.sound.play("flashlight_click")
                     return self._m_nav.items[self._m_nav.selected_index][0]
@@ -399,9 +403,9 @@ class HowToPlayScreen(BaseScreen):
         bd = MENU_AMBER_WARM if highlight else _KEY_BORDER
         pygame.draw.rect(cap, (*bg, int(235 * fade)), cap.get_rect(), border_radius=5)
         pygame.draw.rect(cap, (*bd, int(210 * fade)), cap.get_rect(), width=1, border_radius=5)
-        txt = self._font_key.render(label, True, MENU_AMBER_WARM if highlight else MENU_OFF_WHITE)
-        _blit_crisp(cap, txt, txt.get_rect(center=(rect.width // 2, rect.height // 2)).topleft, fade)
         surface.blit(cap, rect.topleft)
+        txt = self._font_key.render(label, True, MENU_AMBER_WARM if highlight else MENU_OFF_WHITE)
+        _blit_crisp(surface, txt, txt.get_rect(center=rect.center).topleft, fade)
 
     def _draw_left_guide(self, surface: pygame.Surface, fade: float) -> None:
         x = self.MARGIN
@@ -870,6 +874,6 @@ class HowToPlayScreen(BaseScreen):
         hint = self._font_micro.render(
             "Left / Right  Select    ·    Enter  Open    ·    Esc  Back",
             True,
-            (130, 136, 146),
+            (164, 172, 184),
         )
         _blit_crisp(surface, hint, (SCREEN_WIDTH - self.MARGIN - hint.get_width(), SCREEN_HEIGHT - 68), fade)

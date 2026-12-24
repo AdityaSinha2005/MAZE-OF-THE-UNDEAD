@@ -29,10 +29,14 @@ class GameApp:
     """Top-level 60 FPS Pygame loop, desktop+mobile responsive scaler, and screen router."""
 
     def __init__(self) -> None:
+        # Request Per-Monitor v2 DPI awareness on Windows so text & pixels never DWM-blur
         try:
-            ctypes.windll.user32.SetProcessDPIAware()
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
         except Exception:
-            pass
+            try:
+                ctypes.windll.user32.SetProcessDPIAware()
+            except Exception:
+                pass
         pygame.init()
 
         init_w, init_h = self._compute_initial_window_size()
@@ -57,6 +61,7 @@ class GameApp:
         )
         self._sync_layout_mode()
         self.scanlines = ScanlineOverlay(SCREEN_WIDTH, SCREEN_HEIGHT)
+        self.mobile_scanlines = ScanlineOverlay(MOBILE_WIDTH, MOBILE_HEIGHT)
 
         # Instantiate all screens
         self.gameplay_screen = GameplayScreen()
@@ -217,18 +222,9 @@ class GameApp:
             self.transition(nav_u)
 
         self.screens[self.current_key].draw(self.canvas, self.ctx)
-        if not self.ctx.is_mobile and self.settings.scanlines_enabled and self.current_key not in (
-            "MAIN_MENU",
-            "HOW_TO_PLAY",
-            "VISUALIZER",
-            "ALGORITHM_LAB",
-            "GAMEPLAY",
-            "PAUSE",
-            "SETTINGS",
-            "GAME_OVER",
-            "VICTORY",
-        ):
-            self.scanlines.draw(self.canvas)
+        if self.settings.scanlines_enabled:
+            overlay = self.mobile_scanlines if self.ctx.is_mobile else self.scanlines
+            overlay.draw(self.canvas)
 
         vp = self._viewport_rect()
         cw, ch = self.ctx.canvas_size

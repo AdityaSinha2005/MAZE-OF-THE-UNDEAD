@@ -24,9 +24,9 @@ from game.screens.menu_scene import (
     _load_serif_font,
 )
 
-_SLATE_MUTED: Tuple[int, int, int] = (168, 174, 184)
+_SLATE_MUTED: Tuple[int, int, int] = (192, 198, 208)
 _GLASS_BG: Tuple[int, int, int] = (14, 10, 13)
-_GLASS_BORDER: Tuple[int, int, int] = (72, 30, 34)
+_GLASS_BORDER: Tuple[int, int, int] = (86, 36, 40)
 
 
 def _load_sans(size: int, bold: bool = False) -> pygame.font.Font:
@@ -101,6 +101,7 @@ class GameOverScreen(BaseScreen):
         if event.type == pygame.KEYDOWN:
             if event.key in (pygame.K_LEFT, pygame.K_a, pygame.K_RIGHT, pygame.K_d, pygame.K_TAB):
                 self.selected_idx = 1 - self.selected_idx
+                self._m_action_bar.selected_index = self.selected_idx
                 ctx.sound.play("menu_move")
                 return None
             if event.key in (pygame.K_RETURN, pygame.K_SPACE):
@@ -130,6 +131,7 @@ class GameOverScreen(BaseScreen):
 
         if ctx.is_mobile:
             if self._m_action_bar.handle_mouse_motion(mouse_pos):
+                self.selected_idx = self._m_action_bar.selected_index
                 ctx.sound.play("menu_move")
         else:
             for idx, rect in enumerate(self._hit_rects):

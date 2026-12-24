@@ -26,6 +26,7 @@ MAZE OF THE UNDEAD/
 │   │   └── sprites.py           # Code-drawn human survivor, zombies, crystals, exit gate & illustrations
 │   └── screens/
 │       ├── base.py              # BaseScreen interface & ScreenContext
+│       ├── mobile_ui.py         # Shared 540x960 portrait corridor, smoked cards & TouchDPad
 │       ├── menu_scene.py        # Screen 1: Perspective dark corridor Main Menu with mouse flashlight
 │       ├── main_menu.py         # Re-export of MainMenuScreen from menu_scene
 │       ├── algorithm_lab.py     # Screen 2: Choose Your Hunt (BFS vs DFS & Easy/Medium/Hard)
@@ -40,7 +41,7 @@ MAZE OF THE UNDEAD/
     ├── test_maze.py             # Maze connectivity, loop count, far zombie spawning
     ├── test_pathfinding.py      # BFS shortest-path optimality, DFS divergence, step iterators
     ├── test_gameplay_logic.py   # Exit lock/unlock, 3-level scaling, DFS anti-jitter AI
-    └── test_screens_headless.py # Full screen transitions, live AI toggle, Torchlight & Visualizer tests
+    └── test_screens_headless.py # Full screen transitions, responsive breakpoints, live toggles & Visualizer tests
 ```
 
 ## Key Academic & Gameplay Design Choices

@@ -37,11 +37,11 @@ from game.screens.menu_scene import (
 )
 from game.state import PathfindingMetrics
 
-_COOL_BLUE: Tuple[int, int, int] = (96, 168, 228)
-_SLATE_MUTED: Tuple[int, int, int] = (162, 168, 178)
+_COOL_BLUE: Tuple[int, int, int] = (108, 178, 236)
+_SLATE_MUTED: Tuple[int, int, int] = (188, 194, 206)
 _GLASS_BG: Tuple[int, int, int] = (10, 14, 21)
 _GLASS_INNER: Tuple[int, int, int] = (14, 19, 28)
-_GLASS_BORDER: Tuple[int, int, int] = (36, 46, 62)
+_GLASS_BORDER: Tuple[int, int, int] = (48, 60, 78)
 _WALL_FILL: Tuple[int, int, int] = (11, 15, 22)
 _WALL_EDGE: Tuple[int, int, int] = (76, 98, 128)
 _FLOOR_DARK: Tuple[int, int, int] = (18, 24, 34)
@@ -105,7 +105,7 @@ class _GameplayActionBar:
         for aid, lbl, x in self.items:
             w = self._weights[aid]
             is_hover = aid == self.hovered_id
-            base_c = (146, 152, 164)
+            base_c = (172, 180, 192)
             r = int(base_c[0] + (MENU_OFF_WHITE[0] - base_c[0]) * w)
             g = int(base_c[1] + (MENU_OFF_WHITE[1] - base_c[1]) * w)
             b = int(base_c[2] + (MENU_OFF_WHITE[2] - base_c[2]) * w)
@@ -158,11 +158,11 @@ class GameplayScreen(BaseScreen):
 
         self._font_title = _load_serif_font(24, bold=True)
         self._font_sec = _load_serif_font(21, bold=True)
-        self._font_label = _load_sans(12, bold=True)
+        self._font_label = _load_sans(13, bold=True)
         self._font_val = _load_mono(18, bold=True)
         self._font_val_lg = _load_mono(22, bold=True)
         self._font_small = _load_sans(14, bold=False)
-        self._font_micro = _load_sans(12, bold=True)
+        self._font_micro = _load_sans(13, bold=True)
 
         self._flashlight_tex = self._build_survivor_cone_tex()
         self._torch_mask_tex = self._build_torch_cutout_tex()
@@ -1052,6 +1052,6 @@ class GameplayScreen(BaseScreen):
         hint = self._font_micro.render(
             "WASD / Arrows Move  ·  Tab Switch BFS/DFS  ·  F Torchlight  ·  P Pause  ·  V Visualizer",
             True,
-            (132, 138, 148),
+            (164, 172, 184),
         )
         surface.blit(hint, (1398 - hint.get_width(), 850))
