@@ -374,25 +374,39 @@ class TitleCard:
     """Worn Georgia serif title with interior-masked distress, fade-in, and micro-glitch."""
 
     def __init__(self, pos: Tuple[int, int]) -> None:
+        self.desktop_pos = pos
+        self.mobile_pos = (24, 48)
         self.pos = pos
+        self.is_mobile: bool = False
         self.alpha: float = 0.0
         self._glitch_cooldown: float = 4.5
         self._glitch_timer: float = 0.0
         self._glitch_dx: int = 0
         self._rng = random.Random(303)
-        self._cached_surface = self._build_distressed_title()
+        self._cached_surface = self._build_distressed_title(mobile=False)
+        self._cached_mobile_surface: Optional[pygame.Surface] = None
 
-    def _build_distressed_title(self) -> pygame.Surface:
-        font_lg = _load_serif_font(62, bold=True)
-        font_tag = _load_serif_font(15, bold=False)
+    def set_mobile(self, is_mobile: bool) -> None:
+        self.is_mobile = is_mobile
+        self.pos = self.mobile_pos if is_mobile else self.desktop_pos
+        if is_mobile and self._cached_mobile_surface is None:
+            self._cached_mobile_surface = self._build_distressed_title(mobile=True)
+
+    def _build_distressed_title(self, mobile: bool = False) -> pygame.Surface:
+        font_lg = _load_serif_font(42 if mobile else 62, bold=True)
+        font_tag = _load_serif_font(11 if mobile else 15, bold=False)
 
         line1 = font_lg.render("MAZE OF", True, MENU_OFF_WHITE)
         line2 = font_lg.render("THE UNDEAD", True, MENU_OFF_WHITE)
         glow1 = font_lg.render("MAZE OF", True, MENU_BLOOD_RED)
         glow2 = font_lg.render("THE UNDEAD", True, MENU_BLOOD_RED)
 
-        tag_text = "E S C A P E   T H E   D A R K N E S S .   S U R V I V E   T H E   M A Z E ."
-        tag = font_tag.render(tag_text, True, (152, 146, 140))
+        tag_text = (
+            "ESCAPE THE DARKNESS. SURVIVE THE MAZE."
+            if mobile
+            else "E S C A P E   T H E   D A R K N E S S .   S U R V I V E   T H E   M A Z E ."
+        )
+        tag = font_tag.render(tag_text, True, (164, 158, 150) if mobile else (152, 146, 140))
 
         w = max(line1.get_width(), line2.get_width(), tag.get_width()) + 30
         h = line1.get_height() + line2.get_height() + tag.get_height() + 50
@@ -461,11 +475,20 @@ class TitleCard:
     def draw(self, surface: pygame.Surface) -> None:
         if self.alpha <= 0.01:
             return
-        img = self._cached_surface.copy()
-        img.set_alpha(int(255 * _clamp(self.alpha)))
+        base_surf = (
+            self._cached_mobile_surface
+            if self.is_mobile and self._cached_mobile_surface is not None
+            else self._cached_surface
+        )
         x, y = self.pos
+        if self.alpha >= 0.99 and self._glitch_dx == 0:
+            surface.blit(base_surf, (x, y))
+            return
+
+        img = base_surf.copy()
+        img.set_alpha(int(255 * _clamp(self.alpha)))
         if self._glitch_dx != 0:
-            ghost = self._cached_surface.copy()
+            ghost = base_surf.copy()
             ghost.fill((170, 22, 26, 75), special_flags=pygame.BLEND_RGBA_MULT)
             ghost.set_alpha(int(110 * _clamp(self.alpha)))
             surface.blit(ghost, (x - self._glitch_dx, y + 1))
@@ -476,7 +499,10 @@ class MenuList:
     """Boxless vertical menu list with eased shift-right highlight and blood-red line."""
 
     def __init__(self, origin: Tuple[int, int]) -> None:
+        self.desktop_origin = origin
+        self.mobile_origin = (32, 488)
         self.origin = origin
+        self.is_mobile: bool = False
         self.items: List[Tuple[str, str]] = [
             ("Start Game", "ALGORITHM_LAB"),
             ("Pathfinding Lab", "VISUALIZER"),
@@ -490,10 +516,23 @@ class MenuList:
         self._font = _load_serif_font(27, bold=False)
         self._font_active = _load_serif_font(29, bold=True)
         self._anim_weights: List[float] = [1.0 if i == 0 else 0.0 for i in range(len(self.items))]
-        self._hit_rects: List[pygame.Rect] = [
-            pygame.Rect(origin[0] - 10, origin[1] + i * self.item_spacing - 6, 290, 44)
+        self._hit_rects: List[pygame.Rect] = self._build_hit_rects()
+
+    def _build_hit_rects(self) -> List[pygame.Rect]:
+        ox, oy = self.origin
+        w = 340 if self.is_mobile else 290
+        return [
+            pygame.Rect(ox - 12, oy + i * self.item_spacing - 8, w, 48)
             for i in range(len(self.items))
         ]
+
+    def set_mobile(self, is_mobile: bool) -> None:
+        if self.is_mobile == is_mobile:
+            return
+        self.is_mobile = is_mobile
+        self.origin = self.mobile_origin if is_mobile else self.desktop_origin
+        self.item_spacing = 54 if is_mobile else 56
+        self._hit_rects = self._build_hit_rects()
 
     def reset(self) -> None:
         self.selected_index = 0
@@ -561,7 +600,8 @@ class MenuList:
 
             font = self._font_active if w > 0.5 else self._font
             txt_surf = font.render(label, True, (r, g, b))
-            txt_surf.set_alpha(int(255 * _clamp(self.alpha) * (0.68 + 0.32 * w)))
+            if self.alpha < 0.99:
+                txt_surf.set_alpha(int(255 * _clamp(self.alpha)))
 
             draw_x = ox + shift_x
             surface.blit(txt_surf, (draw_x, y))
@@ -614,6 +654,15 @@ class MainMenuScreen(BaseScreen):
         self._dark_corridor, self._lit_delta_half = self._build_corridor_layers()
         self._vignette = self._build_vignette()
         self._grain_tile = self._build_film_grain()
+        self._mobile_scene_buf: Optional[pygame.Surface] = None
+        self._mobile_vignette: Optional[pygame.Surface] = None
+
+    def _map_mouse_for_scene(self, pos: Tuple[int, int], ctx: ScreenContext) -> Tuple[int, int]:
+        if not ctx.is_mobile:
+            return pos
+        # Crop (585, 0, 600, 900) scaled to (540, 960)
+        mx, my = pos
+        return (int(585 + mx * (600.0 / 540.0)), int(my * (900.0 / 960.0)))
 
     def on_enter(self, ctx: ScreenContext) -> None:
         self.anim_time = 0.0
@@ -964,6 +1013,7 @@ class MainMenuScreen(BaseScreen):
         surface.blit(fig, (sx - cx, sy - 148))
 
     def handle_event(self, event: pygame.event.Event, ctx: ScreenContext) -> Optional[str]:
+        self.menu_list.set_mobile(ctx.is_mobile)
         if self._pending_nav is not None:
             return None
 
@@ -1014,9 +1064,13 @@ class MainMenuScreen(BaseScreen):
         title_target = _clamp((self.intro_time - 0.85) / 1.15)
         menu_target = _clamp((self.intro_time - 1.55) / 0.90)
 
+        self.title_card.set_mobile(ctx.is_mobile)
+        self.menu_list.set_mobile(ctx.is_mobile)
+        scene_mouse = self._map_mouse_for_scene(mouse_pos, ctx)
+
         self.fog.update(dt)
         self.particles.update(dt)
-        self.flashlight.update(dt, mouse_pos)
+        self.flashlight.update(dt, scene_mouse)
         self.title_card.update(dt, title_target)
         self.menu_list.update(dt, mouse_pos, menu_target, ctx)
 
@@ -1031,6 +1085,8 @@ class MainMenuScreen(BaseScreen):
         return None
 
     def draw(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
+        self.title_card.set_mobile(ctx.is_mobile)
+        self.menu_list.set_mobile(ctx.is_mobile)
         scene_vis = _clamp(1.0 - self._exit_fade)
         intro_vis = _clamp((self.intro_time - 0.35) / 0.35)
         global_alpha = min(scene_vis, intro_vis)
@@ -1042,35 +1098,60 @@ class MainMenuScreen(BaseScreen):
             sway_x = math.sin(self.anim_time * 0.7) * 2.5
             sway_y = math.cos(self.anim_time * 1.1) * 2.0
 
+            if ctx.is_mobile:
+                if self._mobile_scene_buf is None:
+                    self._mobile_scene_buf = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT)).convert()
+                if self._mobile_vignette is None:
+                    vig_w, vig_h = surface.get_size()
+                    self._mobile_vignette = pygame.transform.smoothscale(self._vignette, (vig_w, vig_h))
+                scene_target = self._mobile_scene_buf
+                scene_target.fill(MENU_BG_BASE)
+            else:
+                scene_target = surface
+
             # 1. Near-black corridor + smooth Gaussian beam-lit masonry/puddles
-            surface.blit(self._dark_corridor, (int(sway_x), int(sway_y)))
-            self.flashlight.draw_lit_surface(surface, self._lit_delta_half, sway_x, sway_y)
+            scene_target.blit(self._dark_corridor, (int(sway_x), int(sway_y)))
+            self.flashlight.draw_lit_surface(scene_target, self._lit_delta_half, sway_x, sway_y)
 
             # 2. Dusty volumetric air haze & smooth parallax fog
-            self.flashlight.draw_air_haze(surface, sway_x, sway_y)
-            self.fog.draw(surface, global_alpha, sway_x, sway_y)
+            self.flashlight.draw_air_haze(scene_target, sway_x, sway_y)
+            self.fog.draw(scene_target, global_alpha, sway_x, sway_y)
 
             # 3. Hidden zombies inside beam & beam-lit dust specks
-            self._draw_hidden_zombies(surface, global_alpha, sway_x, sway_y)
-            self.particles.draw(surface, self.flashlight, global_alpha)
+            self._draw_hidden_zombies(scene_target, global_alpha, sway_x, sway_y)
+            self.particles.draw(scene_target, self.flashlight, global_alpha)
 
             # 4. Foreground hooded survivor seen from behind
-            self._draw_survivor_from_behind(surface, global_alpha, sway_x, sway_y)
+            self._draw_survivor_from_behind(scene_target, global_alpha, sway_x, sway_y)
 
-            # 5. Corner vignette & subtle film grain
-            surface.blit(self._vignette, (0, 0))
-            gx = self._rng.randint(-40, 0)
-            gy = self._rng.randint(-40, 0)
-            for x in range(gx, SCREEN_WIDTH, 256):
-                for y in range(gy, SCREEN_HEIGHT, 256):
-                    surface.blit(self._grain_tile, (x, y))
+            if ctx.is_mobile:
+                mw, mh = surface.get_size()
+                cropped = scene_target.subsurface(pygame.Rect(585, 0, 600, SCREEN_HEIGHT))
+                scaled_bg = pygame.transform.smoothscale(cropped, (mw, mh))
+                surface.blit(scaled_bg, (0, 0))
+                if self._mobile_vignette is not None:
+                    surface.blit(self._mobile_vignette, (0, 0))
+                # Soft left-edge dark scrim so serif menu text stays crisp on narrow portrait screens
+                scrim = pygame.Surface((330, 390), pygame.SRCALPHA)
+                for col_x in range(330):
+                    a = int(135 * (1.0 - col_x / 330.0) ** 1.3)
+                    pygame.draw.line(scrim, (4, 6, 10, a), (col_x, 0), (col_x, 390))
+                surface.blit(scrim, (0, 460))
+            else:
+                # 5. Corner vignette & subtle film grain
+                surface.blit(self._vignette, (0, 0))
+                gx = self._rng.randint(-40, 0)
+                gy = self._rng.randint(-40, 0)
+                for x in range(gx, SCREEN_WIDTH, 256):
+                    for y in range(gy, SCREEN_HEIGHT, 256):
+                        surface.blit(self._grain_tile, (x, y))
 
             # 6. Steady worn serif title & borderless menu list
             self.title_card.draw(surface)
             self.menu_list.draw(surface)
 
         if global_alpha < 0.99:
-            curtain = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+            curtain = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
             curtain.fill((0, 0, 0, int(255 * (1.0 - global_alpha))))
             surface.blit(curtain, (0, 0))
 

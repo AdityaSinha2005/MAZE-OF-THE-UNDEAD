@@ -12,6 +12,14 @@ from game.config import (
     SCREEN_WIDTH,
 )
 from game.screens.base import BaseScreen, ScreenContext
+from game.screens.mobile_ui import (
+    MOBILE_WIDTH,
+    MobileActionBar,
+    build_portrait_corridor,
+    build_portrait_vignette,
+    draw_mobile_header,
+    draw_smoked_panel,
+)
 from game.screens.menu_scene import (
     Fog,
     MENU_AMBER_WARM,
@@ -167,6 +175,34 @@ class AlgorithmLabScreen(BaseScreen):
             ]
         )
 
+        # Mobile 540x960 portrait layout state
+        self._m_bfs_rect = pygame.Rect(24, 118, 492, 198)
+        self._m_dfs_rect = pygame.Rect(24, 328, 492, 198)
+        mw = (MOBILE_WIDTH - 48 - 20) // 3
+        self._m_diff_rects: Dict[str, pygame.Rect] = {
+            "EASY": pygame.Rect(24, 574, mw, 72),
+            "MEDIUM": pygame.Rect(24 + mw + 10, 574, mw, 72),
+            "HARD": pygame.Rect(24 + (mw + 10) * 2, 574, mw, 72),
+        }
+        self._m_action_bar = MobileActionBar(
+            [("START", "Start Mission"), ("VISUALIZER", "Pathfinding Lab"), ("BACK", "Back")],
+            font_size=18,
+        )
+        self._m_action_bar.rects = [
+            pygame.Rect(24, 754, 492, 48),
+            pygame.Rect(24, 814, 240, 44),
+            pygame.Rect(276, 814, 240, 44),
+        ]
+        self._m_backdrop: Optional[pygame.Surface] = None
+        self._m_vignette: Optional[pygame.Surface] = None
+        self._m_font_card_sm = _load_serif_font(22, bold=True)
+        self._m_font_body_sm = _load_sans(14, bold=False)
+
+    def _current_rects(self, ctx: ScreenContext) -> Tuple[pygame.Rect, pygame.Rect, Dict[str, pygame.Rect]]:
+        if ctx.is_mobile:
+            return self._m_bfs_rect, self._m_dfs_rect, self._m_diff_rects
+        return self.bfs_rect, self.dfs_rect, self.diff_rects
+
     def on_enter(self, ctx: ScreenContext) -> None:
         self.fade_time = 0.0
 
@@ -230,22 +266,23 @@ class AlgorithmLabScreen(BaseScreen):
         return pygame.transform.smoothscale(small, (640, 640))
 
     def handle_event(self, event: pygame.event.Event, ctx: ScreenContext) -> Optional[str]:
+        bfs_rect, dfs_rect, diff_rects = self._current_rects(ctx)
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            if self.bfs_rect.collidepoint(event.pos):
+            if bfs_rect.collidepoint(event.pos):
                 ctx.run_state.algorithm = ALGO_BFS
                 ctx.sound.play("flashlight_click")
                 return None
-            if self.dfs_rect.collidepoint(event.pos):
+            if dfs_rect.collidepoint(event.pos):
                 ctx.run_state.algorithm = ALGO_DFS
                 ctx.sound.play("flashlight_click")
                 return None
-            for diff_name, rect in self.diff_rects.items():
+            for diff_name, rect in diff_rects.items():
                 if rect.collidepoint(event.pos):
                     ctx.run_state.difficulty = diff_name
                     ctx.sound.play("menu_move")
                     return None
 
-        clicked = self.action_bar.hit_test(event)
+        clicked = self._m_action_bar.hit_test(event.pos) if (ctx.is_mobile and event.type == pygame.MOUSEBUTTONDOWN and event.button == 1) else self.action_bar.hit_test(event)
         if clicked == "START":
             ctx.sound.play("flashlight_click")
             return "START_NEW_RUN"
@@ -288,10 +325,11 @@ class AlgorithmLabScreen(BaseScreen):
         self.lantern_y += (mouse_pos[1] - self.lantern_y) * follow
         self.fog.update(dt)
 
+        bfs_rect, dfs_rect, diff_rects = self._current_rects(ctx)
         prev_card = self.hovered_card
-        if self.bfs_rect.collidepoint(mouse_pos):
+        if bfs_rect.collidepoint(mouse_pos):
             self.hovered_card = ALGO_BFS
-        elif self.dfs_rect.collidepoint(mouse_pos):
+        elif dfs_rect.collidepoint(mouse_pos):
             self.hovered_card = ALGO_DFS
         else:
             self.hovered_card = None
@@ -300,14 +338,18 @@ class AlgorithmLabScreen(BaseScreen):
 
         prev_diff = self.hovered_diff
         self.hovered_diff = None
-        for dname, rect in self.diff_rects.items():
+        for dname, rect in diff_rects.items():
             if rect.collidepoint(mouse_pos):
                 self.hovered_diff = dname
                 break
         if self.hovered_diff is not None and self.hovered_diff != prev_diff:
             ctx.sound.play("menu_move")
 
-        self.action_bar.update(dt, mouse_pos, ctx)
+        if ctx.is_mobile:
+            if self._m_action_bar.handle_mouse_motion(mouse_pos):
+                ctx.sound.play("menu_move")
+        else:
+            self.action_bar.update(dt, mouse_pos, ctx)
         return None
 
     def _draw_bfs_icon(self, surface: pygame.Surface, origin: Tuple[int, int], active: bool, fade: float) -> None:
@@ -447,8 +489,118 @@ class AlgorithmLabScreen(BaseScreen):
             _blit_crisp(surface, t_s, (rect.x + 22, rect.y + 18), fade)
             _blit_crisp(surface, s_s, (rect.x + 22, rect.y + 56), fade)
 
+    def _draw_mobile(self, surface: pygame.Surface, ctx: ScreenContext, fade: float) -> None:
+        if self._m_backdrop is None:
+            self._m_backdrop = build_portrait_corridor()
+            veil = pygame.Surface(self._m_backdrop.get_size(), pygame.SRCALPHA)
+            veil.fill((4, 6, 10, 148))
+            self._m_backdrop.blit(veil, (0, 0))
+            self._m_vignette = build_portrait_vignette()
+
+        surface.blit(self._m_backdrop, (0, 0))
+        if self._m_vignette is not None:
+            surface.blit(self._m_vignette, (0, 0))
+
+        draw_mobile_header(
+            surface,
+            "Choose Your Hunt",
+            "Select how the undead track you and maze size.",
+            title_size=32,
+            y_top=22,
+        )
+
+        is_bfs = ctx.run_state.algorithm == ALGO_BFS
+        cards = [
+            (
+                self._m_bfs_rect,
+                ALGO_BFS,
+                "01  ·  FIFO QUEUE",
+                "Breadth-First Search (BFS)",
+                "Spreads level by level · Guarantees shortest path",
+                ["Steady, predictable pursuit pressure", "Expands uniformly across intersections"],
+                MENU_AMBER_WARM,
+                is_bfs,
+            ),
+            (
+                self._m_dfs_rect,
+                ALGO_DFS,
+                "02  ·  LIFO STACK",
+                "Depth-First Search (DFS)",
+                "Dives down one branch · Backtracks at dead ends",
+                ["Commits 5 steps per turn (zero jitter)", "Unpredictable non-shortest flanking routes"],
+                _COOL_BLUE,
+                not is_bfs,
+            ),
+        ]
+        for rect, aid, tag, title, desc, bullets, accent, selected in cards:
+            hovered = self.hovered_card == aid
+            border = accent if selected else ((74, 86, 106) if hovered else _GLASS_BORDER)
+            draw_smoked_panel(surface, rect, border_color=border, fill_alpha=224 if selected else 192, radius=9, glow_color=accent if selected else None)
+            if selected:
+                pygame.draw.rect(surface, MENU_BLOOD_RED, pygame.Rect(rect.x, rect.y + 16, 4, rect.height - 32), border_radius=2)
+            tag_s = self._font_micro.render(tag, True, accent if selected else (142, 148, 158))
+            surface.blit(tag_s, (rect.x + 18, rect.y + 14))
+            if aid == ALGO_BFS:
+                self._draw_bfs_icon(surface, (rect.right - 64, rect.y + 12), selected or hovered, fade)
+            else:
+                self._draw_dfs_icon(surface, (rect.right - 64, rect.y + 12), selected or hovered, fade)
+
+            t_s = self._m_font_card_sm.render(title, True, MENU_OFF_WHITE if selected else (196, 200, 208))
+            surface.blit(t_s, (rect.x + 18, rect.y + 36))
+            d_s = self._m_font_body_sm.render(desc, True, _SLATE_MUTED)
+            surface.blit(d_s, (rect.x + 18, rect.y + 68))
+
+            by = rect.y + 98
+            for line in bullets:
+                pygame.draw.circle(surface, accent if selected else (110, 118, 130), (rect.x + 23, by + 9), 3)
+                ls = self._m_font_body_sm.render(line, True, MENU_OFF_WHITE if selected else (164, 170, 180))
+                surface.blit(ls, (rect.x + 34, by))
+                by += 24
+
+            st_txt = "ACTIVE HUNTER AI" if selected else "TAP TO SELECT"
+            st_s = self._font_micro.render(st_txt, True, accent if selected else (120, 126, 138))
+            surface.blit(st_s, (rect.x + 18, rect.bottom - 26))
+
+        sec = self._font_sec.render("Maze Difficulty", True, MENU_OFF_WHITE)
+        surface.blit(sec, (24, 538))
+        pygame.draw.line(surface, MENU_BLOOD_RED, (24, 566), (168, 566), 1)
+
+        m_diffs = {
+            "EASY": ("Easy", "19×15 · 10c"),
+            "MEDIUM": ("Medium", "23×17 · 14c"),
+            "HARD": ("Hard", "27×19 · 18c"),
+        }
+        for key, rect in self._m_diff_rects.items():
+            sel = ctx.run_state.difficulty == key
+            hov = self.hovered_diff == key
+            bd = MENU_BLOOD_RED if (key == "HARD" and sel) else (MENU_AMBER_WARM if sel else ((74, 86, 106) if hov else _GLASS_BORDER))
+            draw_smoked_panel(surface, rect, border_color=bd, fill_alpha=220 if sel else 188, radius=8)
+            if sel:
+                pygame.draw.line(surface, MENU_BLOOD_RED, (rect.x + 12, rect.bottom - 4), (rect.right - 12, rect.bottom - 4), 2)
+            t_lbl, s_lbl = m_diffs[key]
+            ts = self._m_font_card_sm.render(t_lbl, True, MENU_OFF_WHITE if sel else (178, 184, 194))
+            ss = self._font_micro.render(s_lbl, True, MENU_AMBER_WARM if sel else (136, 142, 152))
+            surface.blit(ts, (rect.centerx - ts.get_width() // 2, rect.y + 12))
+            surface.blit(ss, (rect.centerx - ss.get_width() // 2, rect.y + 42))
+
+        diff_cfg = DIFFICULTIES.get(ctx.run_state.difficulty, DIFFICULTIES["MEDIUM"])
+        algo_short = "BFS Shortest" if is_bfs else "DFS Deep"
+        sum_rect = pygame.Rect(24, 668, 492, 56)
+        draw_smoked_panel(surface, sum_rect, border_color=(42, 50, 66), fill_alpha=205, radius=8)
+        sum_s = self._m_font_body_sm.render(
+            f"Active: {algo_short}  ·  {diff_cfg.name.title()} ({diff_cfg.cols}×{diff_cfg.rows}, {diff_cfg.crystal_count} Crystals)  ·  3 Sectors",
+            True,
+            MENU_OFF_WHITE,
+        )
+        surface.blit(sum_s, (sum_rect.centerx - sum_s.get_width() // 2, sum_rect.centery - sum_s.get_height() // 2))
+
+        self._m_action_bar.draw(surface, primary_id="START", accent=MENU_AMBER_WARM)
+
     def draw(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
         fade = _ease_out_cubic(_clamp(self.fade_time / 0.35))
+        if ctx.is_mobile:
+            self._draw_mobile(surface, ctx, fade)
+            return
 
         surface.blit(self._backdrop, (0, 0))
         lantern_copy = self._lantern_tex.copy()

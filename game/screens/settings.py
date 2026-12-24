@@ -6,6 +6,14 @@ import pygame
 
 from game.config import SCREEN_HEIGHT, SCREEN_WIDTH
 from game.screens.base import BaseScreen, ScreenContext
+from game.screens.mobile_ui import (
+    MOBILE_WIDTH,
+    MobileActionBar,
+    build_portrait_corridor,
+    build_portrait_vignette,
+    draw_mobile_header,
+    draw_smoked_panel,
+)
 from game.screens.menu_scene import (
     Fog,
     MENU_AMBER_WARM,
@@ -60,6 +68,17 @@ class SettingsScreen(BaseScreen):
         ]
         self.back_rect = pygame.Rect(SCREEN_WIDTH // 2 - 120, 720, 240, 46)
 
+        # Mobile 540x960 portrait layout state
+        self._m_panel_rect = pygame.Rect(20, 118, 500, 610)
+        self._m_row_rects: List[pygame.Rect] = [
+            pygame.Rect(self._m_panel_rect.x + 16, self._m_panel_rect.y + 20 + i * 114, self._m_panel_rect.width - 32, 100)
+            for i in range(5)
+        ]
+        self._m_action_bar = MobileActionBar([("BACK", "Save & Back")], font_size=19)
+        self._m_action_bar.layout_row(y=780, margin_x=110, total_w=MOBILE_WIDTH, height=48, gap=0)
+        self._m_backdrop: Optional[pygame.Surface] = None
+        self._m_vignette: Optional[pygame.Surface] = None
+
     def on_enter(self, ctx: ScreenContext) -> None:
         self.fade_time = 0.0
 
@@ -110,12 +129,17 @@ class SettingsScreen(BaseScreen):
         ctx.sound.play("flashlight_click")
 
     def handle_event(self, event: pygame.event.Event, ctx: ScreenContext) -> Optional[str]:
+        rows = self._m_row_rects if ctx.is_mobile else self.row_rects
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            for idx, rect in enumerate(self.row_rects):
+            for idx, rect in enumerate(rows):
                 if rect.collidepoint(event.pos):
                     self._toggle_index(idx, ctx)
                     return None
-            if self.back_rect.collidepoint(event.pos):
+            if ctx.is_mobile:
+                if self._m_action_bar.hit_test(event.pos) == "BACK":
+                    ctx.sound.play("menu_move")
+                    return self.return_screen
+            elif self.back_rect.collidepoint(event.pos):
                 ctx.sound.play("menu_move")
                 return self.return_screen
 
@@ -128,22 +152,67 @@ class SettingsScreen(BaseScreen):
         self.fade_time += dt
         self.fog.update(dt)
 
+        rows = self._m_row_rects if ctx.is_mobile else self.row_rects
         prev_row = self.hovered_row
         self.hovered_row = None
-        for idx, rect in enumerate(self.row_rects):
+        for idx, rect in enumerate(rows):
             if rect.collidepoint(mouse_pos):
                 self.hovered_row = idx
                 break
         if self.hovered_row is not None and self.hovered_row != prev_row:
             ctx.sound.play("menu_move")
 
-        prev_back = self.hover_back
-        self.hover_back = self.back_rect.collidepoint(mouse_pos)
-        if self.hover_back and not prev_back:
-            ctx.sound.play("menu_move")
+        if ctx.is_mobile:
+            if self._m_action_bar.handle_mouse_motion(mouse_pos):
+                ctx.sound.play("menu_move")
+        else:
+            prev_back = self.hover_back
+            self.hover_back = self.back_rect.collidepoint(mouse_pos)
+            if self.hover_back and not prev_back:
+                ctx.sound.play("menu_move")
         return None
 
+    def _draw_mobile(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
+        if self._m_backdrop is None:
+            self._m_backdrop = build_portrait_corridor()
+            veil = pygame.Surface(self._m_backdrop.get_size(), pygame.SRCALPHA)
+            veil.fill((4, 6, 10, 152))
+            self._m_backdrop.blit(veil, (0, 0))
+            self._m_vignette = build_portrait_vignette()
+
+        surface.blit(self._m_backdrop, (0, 0))
+        if self._m_vignette is not None:
+            surface.blit(self._m_vignette, (0, 0))
+
+        draw_mobile_header(surface, "Settings", "Audio, darkness atmosphere & overlays.", title_size=32, y_top=22)
+        draw_smoked_panel(surface, self._m_panel_rect, border_color=_GLASS_BORDER, fill_alpha=212, radius=10)
+        pygame.draw.rect(surface, MENU_BLOOD_RED, pygame.Rect(self._m_panel_rect.x, self._m_panel_rect.y + 18, 3, self._m_panel_rect.height - 36), border_radius=2)
+
+        s = ctx.settings
+        rows = [
+            ("Synthesized Sound FX", "Horror audio & proximity heartbeat", s.sound_enabled),
+            ("Zombie AI Path Overlay", "Show live BFS / DFS search paths", s.show_zombie_paths),
+            ("Torchlight Darkness Mode", "Limit visibility to flashlight cone", s.torchlight_mode),
+            ("Impact Screen Shake", "Camera jolt when caught by zombie", s.screen_shake),
+            ("Retro Scanlines", "Subtle CRT overlay effect", s.scanlines_enabled),
+        ]
+        for idx, (rect, (title, desc, enabled)) in enumerate(zip(self._m_row_rects, rows)):
+            hov = self.hovered_row == idx
+            draw_smoked_panel(surface, rect, border_color=(76, 88, 108) if hov else _GLASS_BORDER, fill_alpha=220, radius=8)
+            surface.blit(self._font_row.render(title, True, MENU_OFF_WHITE), (rect.x + 14, rect.y + 14))
+            surface.blit(self._font_desc.render(desc, True, _SLATE_MUTED), (rect.x + 14, rect.y + 42))
+            state_lbl = "Enabled" if enabled else "Disabled"
+            st = self._font_toggle.render(state_lbl, True, MENU_AMBER_WARM if enabled else (126, 132, 144))
+            surface.blit(st, (rect.right - st.get_width() - 16, rect.y + 28))
+            if enabled:
+                pygame.draw.line(surface, MENU_BLOOD_RED, (rect.right - st.get_width() - 16, rect.y + 54), (rect.right - 16, rect.y + 54), 2)
+
+        self._m_action_bar.draw(surface, primary_id="BACK", accent=MENU_AMBER_WARM)
+
     def draw(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
+        if ctx.is_mobile:
+            self._draw_mobile(surface, ctx)
+            return
         fade = _ease_out_cubic(_clamp(self.fade_time / 0.30))
 
         surface.fill(MENU_BG_BASE)

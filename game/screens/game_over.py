@@ -6,6 +6,12 @@ import pygame
 from game.config import SCREEN_HEIGHT, SCREEN_WIDTH
 from game.graphics.sprites import draw_zombie_silhouette_art
 from game.screens.base import BaseScreen, ScreenContext
+from game.screens.mobile_ui import (
+    MOBILE_WIDTH,
+    MobileActionBar,
+    build_portrait_vignette,
+    draw_smoked_panel,
+)
 from game.screens.menu_scene import (
     Fog,
     MENU_AMBER_WARM,
@@ -67,6 +73,15 @@ class GameOverScreen(BaseScreen):
         ]
         self._vignette = self._build_crimson_vignette()
 
+        # Mobile 540x960 portrait layout state
+        self._m_action_bar = MobileActionBar(
+            [("START_NEW_RUN", "Restart Mission"), ("MAIN_MENU", "Main Menu")],
+            font_size=18,
+        )
+        self._m_action_bar.layout_row(y=756, margin_x=24, total_w=MOBILE_WIDTH, height=48, gap=12)
+        self._m_vignette: Optional[pygame.Surface] = None
+        self._m_font_hero = _load_serif_font(38, bold=True)
+
     def on_enter(self, ctx: ScreenContext) -> None:
         self.fade_time = 0.0
         self.selected_idx = 0
@@ -96,6 +111,12 @@ class GameOverScreen(BaseScreen):
                 return "MAIN_MENU"
 
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if ctx.is_mobile:
+                hit = self._m_action_bar.hit_test(event.pos)
+                if hit is not None:
+                    ctx.sound.play("flashlight_click")
+                    return hit
+                return None
             for idx, rect in enumerate(self._hit_rects):
                 if rect.collidepoint(event.pos):
                     ctx.sound.play("flashlight_click")
@@ -107,11 +128,15 @@ class GameOverScreen(BaseScreen):
         self.fade_time += dt
         self.fog.update(dt)
 
-        for idx, rect in enumerate(self._hit_rects):
-            if rect.collidepoint(mouse_pos) and idx != self.selected_idx:
-                self.selected_idx = idx
+        if ctx.is_mobile:
+            if self._m_action_bar.handle_mouse_motion(mouse_pos):
                 ctx.sound.play("menu_move")
-                break
+        else:
+            for idx, rect in enumerate(self._hit_rects):
+                if rect.collidepoint(mouse_pos) and idx != self.selected_idx:
+                    self.selected_idx = idx
+                    ctx.sound.play("menu_move")
+                    break
 
         rate = min(1.0, dt * 11.0)
         for i in range(len(self.items)):
@@ -119,8 +144,54 @@ class GameOverScreen(BaseScreen):
             self._weights[i] += (target - self._weights[i]) * rate
         return None
 
+    def _draw_mobile(self, surface: pygame.Surface, ctx: ScreenContext, fade: float) -> None:
+        if self._m_vignette is None:
+            self._m_vignette = build_portrait_vignette()
+
+        surface.fill((12, 5, 7))
+        draw_zombie_silhouette_art(
+            surface,
+            center=(355, 175),
+            scale=0.76,
+            anim_time=self.anim_time,
+            accent=MENU_BLOOD_RED,
+            eye_color=MENU_BLOOD_RED,
+        )
+        surface.blit(self._m_vignette, (0, 0))
+
+        t1 = self._m_font_hero.render("You Have", True, MENU_OFF_WHITE)
+        t2 = self._m_font_hero.render("Been Caught", True, MENU_BLOOD_RED)
+        surface.blit(t1, (24, 310))
+        surface.blit(t2, (24, 354))
+        sub = _load_sans(15).render("The maze claimed another survivor.", True, _SLATE_MUTED)
+        surface.blit(sub, (24, 404))
+
+        summary = pygame.Rect(24, 444, 492, 232)
+        draw_smoked_panel(surface, summary, border_color=_GLASS_BORDER, fill_alpha=215, radius=10)
+        pygame.draw.rect(surface, MENU_BLOOD_RED, pygame.Rect(summary.x, summary.y + 18, 3, summary.height - 36), border_radius=2)
+
+        cols = [
+            ("Final Score", f"{ctx.run_state.score:06d}", MENU_OFF_WHITE),
+            ("Crystals", f"{ctx.run_state.total_crystals_collected}", MENU_AMBER_WARM),
+            ("Sector", f"Level {ctx.run_state.level} / 3", MENU_OFF_WHITE),
+            ("Hunter AI", f"{ctx.run_state.algorithm} · {ctx.run_state.difficulty.title()}", MENU_BLOOD_RED),
+        ]
+        for idx, (lbl, val, col) in enumerate(cols):
+            bx = summary.x + 18 + (idx % 2) * 234
+            by = summary.y + 22 + (idx // 2) * 98
+            box = pygame.Rect(bx, by, 222, 82)
+            pygame.draw.rect(surface, (18, 12, 15), box, border_radius=6)
+            pygame.draw.rect(surface, (52, 26, 30), box, width=1, border_radius=6)
+            surface.blit(self._font_label.render(lbl, True, _SLATE_MUTED), (bx + 12, by + 14))
+            surface.blit(self._font_val.render(val, True, col), (bx + 12, by + 38))
+
+        self._m_action_bar.draw(surface, primary_id="START_NEW_RUN", accent=MENU_BLOOD_RED)
+
     def draw(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
         fade = _ease_out_cubic(_clamp(self.fade_time / 0.45))
+        if ctx.is_mobile:
+            self._draw_mobile(surface, ctx, fade)
+            return
 
         surface.fill((10, 5, 7))
         self.fog.draw(surface, visibility=0.75 * fade)

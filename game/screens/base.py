@@ -1,10 +1,11 @@
-"""Base screen interface and shared navigation actions."""
+"""Base screen interface and shared navigation/responsive context."""
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, Tuple
 import pygame
 
 from game.audio.synth import SoundEngine
+from game.config import SCREEN_HEIGHT, SCREEN_WIDTH
 from game.graphics.theme import FontBook
 from game.state import GameSettings, RunState
 
@@ -17,6 +18,8 @@ class ScreenContext:
     sound: SoundEngine
     settings: GameSettings
     run_state: RunState
+    is_mobile: bool = False
+    canvas_size: Tuple[int, int] = (SCREEN_WIDTH, SCREEN_HEIGHT)
 
 
 class BaseScreen:
@@ -34,4 +37,4 @@ class BaseScreen:
         return None
 
     def draw(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
-        """Render the screen onto the 1440x900 target surface."""
+        """Render the screen onto the active virtual canvas."""

@@ -7,6 +7,14 @@ import pygame
 
 from game.config import SCREEN_HEIGHT, SCREEN_WIDTH
 from game.screens.base import BaseScreen, ScreenContext
+from game.screens.mobile_ui import (
+    MOBILE_WIDTH,
+    MobileActionBar,
+    build_portrait_corridor,
+    build_portrait_vignette,
+    draw_mobile_header,
+    draw_smoked_panel,
+)
 from game.screens.menu_scene import (
     Fog,
     MENU_AMBER_CORE,
@@ -241,6 +249,18 @@ class HowToPlayScreen(BaseScreen):
             ]
         )
 
+        # Mobile 540x960 portrait layout state
+        self._m_nav = MobileActionBar(
+            [("MAIN_MENU", "Back to Menu"), ("VISUALIZER", "Live Visualizer")],
+            font_size=18,
+        )
+        self._m_nav.layout_row(y=860, margin_x=24, total_w=MOBILE_WIDTH, height=44, gap=12)
+        self._m_backdrop: Optional[pygame.Surface] = None
+        self._m_vignette: Optional[pygame.Surface] = None
+        self._m_font_sec_sm = _load_serif_font(19, bold=True)
+        self._m_font_body_sm = _load_sans(14, bold=False)
+        self._m_font_body_sm_b = _load_sans(14, bold=True)
+
     def on_enter(self, ctx: ScreenContext) -> None:
         self.anim_time = 1.6
         self.fade_time = 0.0
@@ -335,6 +355,20 @@ class HowToPlayScreen(BaseScreen):
         return pygame.transform.smoothscale(small, (620, 620))
 
     def handle_event(self, event: pygame.event.Event, ctx: ScreenContext) -> Optional[str]:
+        if ctx.is_mobile:
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_ESCAPE:
+                    ctx.sound.play("menu_move")
+                    return "MAIN_MENU"
+                if event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                    ctx.sound.play("flashlight_click")
+                    return self._m_nav.items[self._m_nav.selected_index][0]
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                hit = self._m_nav.hit_test(event.pos)
+                if hit is not None:
+                    ctx.sound.play("flashlight_click")
+                    return hit
+            return None
         return self.nav.handle_event(event, ctx)
 
     def update(self, dt: float, mouse_pos: tuple[int, int], ctx: ScreenContext) -> Optional[str]:
@@ -345,7 +379,11 @@ class HowToPlayScreen(BaseScreen):
         self.lantern_y += (mouse_pos[1] - self.lantern_y) * follow
         self.fog.update(dt)
         self.dust.update(dt)
-        self.nav.update(dt, mouse_pos, ctx)
+        if ctx.is_mobile:
+            if self._m_nav.handle_mouse_motion(mouse_pos):
+                ctx.sound.play("menu_move")
+        else:
+            self.nav.update(dt, mouse_pos, ctx)
         return None
 
     def _draw_keycap(
@@ -631,12 +669,12 @@ class HowToPlayScreen(BaseScreen):
 
         if mode == "BFS" and search_t >= 0.92:
             pts = [(ox + c * (cell + gap) + cell // 2, oy + r * (cell + gap) + cell // 2) for c, r in path_nodes]
-            ll = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+            ll = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
             pygame.draw.lines(ll, (*accent, int(230 * fade)), False, pts, 3)
             surface.blit(ll, (0, 0))
         elif mode == "DFS" and len(active_dfs) >= 2:
             pts = [(ox + c * (cell + gap) + cell // 2, oy + r * (cell + gap) + cell // 2) for c, r in active_dfs]
-            ll = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+            ll = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
             pygame.draw.lines(ll, (*accent, int(220 * fade)), False, pts, 3)
             surface.blit(ll, (0, 0))
 
@@ -677,8 +715,135 @@ class HowToPlayScreen(BaseScreen):
         st_surf = self._font_micro.render(status_str, True, accent)
         _blit_crisp(surface, st_surf, (ox, cap_y + 24), fade)
 
+    def _draw_mobile(self, surface: pygame.Surface, fade: float) -> None:
+        if self._m_backdrop is None:
+            self._m_backdrop = build_portrait_corridor()
+            veil = pygame.Surface(self._m_backdrop.get_size(), pygame.SRCALPHA)
+            veil.fill((4, 6, 10, 152))
+            self._m_backdrop.blit(veil, (0, 0))
+            self._m_vignette = build_portrait_vignette()
+
+        surface.blit(self._m_backdrop, (0, 0))
+        if self._m_vignette is not None:
+            surface.blit(self._m_vignette, (0, 0))
+
+        draw_mobile_header(
+            surface,
+            "How to Play",
+            "Controls, survival rules & live BFS vs DFS demo.",
+            title_size=32,
+            y_top=20,
+        )
+
+        # Compact Controls Strip
+        ctrl_rect = pygame.Rect(24, 108, 492, 114)
+        draw_smoked_panel(surface, ctrl_rect, border_color=_GLASS_BORDER, fill_alpha=202, radius=9)
+        c_title = self._m_font_sec_sm.render("Controls", True, MENU_OFF_WHITE)
+        surface.blit(c_title, (ctrl_rect.x + 16, ctrl_rect.y + 10))
+        pygame.draw.line(surface, MENU_BLOOD_RED, (ctrl_rect.x + 16, ctrl_rect.y + 34), (ctrl_rect.x + 88, ctrl_rect.y + 34), 1)
+
+        chips = [
+            ("D-Pad / WASD", "Move"),
+            ("Tab", "Swap AI"),
+            ("F", "Torchlight"),
+            ("P / Esc", "Pause"),
+        ]
+        for idx, (k_lbl, d_lbl) in enumerate(chips):
+            col = idx % 2
+            row = idx // 2
+            cx = ctrl_rect.x + 16 + col * 242
+            cy = ctrl_rect.y + 44 + row * 32
+            self._draw_keycap(surface, pygame.Rect(cx, cy, 106, 24), k_lbl, fade, highlight=(idx < 2))
+            ds = self._m_font_body_sm.render(d_lbl, True, MENU_OFF_WHITE)
+            surface.blit(ds, (cx + 114, cy + 3))
+
+        # Survival Rules List
+        sec_r = self._m_font_sec_sm.render("How to Survive", True, MENU_OFF_WHITE)
+        surface.blit(sec_r, (24, 234))
+        pygame.draw.line(surface, MENU_BLOOD_RED, (24, 258), (150, 258), 1)
+
+        rules = [
+            ("01", "Collect All Crystals", "Energy crystals unlock the sealed exit door."),
+            ("02", "Switch Hunter AI", "Compare BFS shortest pursuit vs DFS deep flanking."),
+            ("03", "Torchlight Mode", "Toggle darkness beam for extra challenge & sight."),
+            ("04", "Survive 3 Sectors", "Each floor adds a zombie hunter and faster speed."),
+        ]
+        ry = 266
+        for num, head, body in rules:
+            rbox = pygame.Rect(24, ry, 492, 42)
+            draw_smoked_panel(surface, rbox, border_color=(34, 42, 56), fill_alpha=182, radius=7)
+            ns = self._m_font_body_sm_b.render(num, True, MENU_BLOOD_RED)
+            hs = self._m_font_body_sm_b.render(head + ":", True, MENU_OFF_WHITE)
+            bs = self._m_font_body_sm.render(body, True, _SLATE_MUTED)
+            surface.blit(ns, (rbox.x + 12, rbox.y + 5))
+            surface.blit(hs, (rbox.x + 42, rbox.y + 5))
+            surface.blit(bs, (rbox.x + 42, rbox.y + 22))
+            ry += 48
+
+        # Live BFS vs DFS Hunt Arena
+        plate = pygame.Rect(24, 468, 492, 372)
+        draw_smoked_panel(surface, plate, border_color=_GLASS_BORDER, fill_alpha=208, radius=9)
+        h_lbl = self._m_font_sec_sm.render("How the Undead Hunt (Live)", True, MENU_OFF_WHITE)
+        surface.blit(h_lbl, (plate.x + 16, plate.y + 12))
+        pygame.draw.line(surface, MENU_BLOOD_RED, (plate.x + 16, plate.y + 36), (plate.x + 190, plate.y + 36), 1)
+
+        cycle = (self.anim_time % 9.0) / 9.0
+        search_t = _clamp(cycle / 0.45)
+        walk_t = _clamp((cycle - 0.45) / 0.42)
+
+        cell = 26
+        gap = 3
+        ly = plate.y + 106
+        self._draw_hunt_pane(
+            surface=surface,
+            origin=(plate.x + 22, ly),
+            cell=cell,
+            gap=gap,
+            title="BFS (Queue)",
+            caption="Shortest path",
+            accent=MENU_AMBER_WARM,
+            dim_accent=_AMBER_DIM,
+            mode="BFS",
+            search_t=search_t,
+            walk_t=walk_t,
+            fade=fade,
+        )
+        self._draw_hunt_pane(
+            surface=surface,
+            origin=(plate.x + 264, ly),
+            cell=cell,
+            gap=gap,
+            title="DFS (Stack)",
+            caption="Deep & backtracks",
+            accent=_COOL_BLUE,
+            dim_accent=_COOL_BLUE_DIM,
+            mode="DFS",
+            search_t=search_t,
+            walk_t=walk_t,
+            fade=fade,
+        )
+
+        # Compact legend row
+        leg_y = plate.bottom - 26
+        leg_x = plate.x + 18
+        for col, lbl in (
+            (MENU_BLOOD_RED, "Zombie"),
+            (MENU_OFF_WHITE, "Survivor"),
+            (MENU_AMBER_WARM, "BFS"),
+            (_COOL_BLUE, "DFS"),
+        ):
+            pygame.draw.circle(surface, col, (leg_x + 6, leg_y + 7), 4)
+            ls = self._font_micro.render(lbl, True, _SLATE_MUTED)
+            surface.blit(ls, (leg_x + 16, leg_y))
+            leg_x += ls.get_width() + 44
+
+        self._m_nav.draw(surface, primary_id="VISUALIZER", accent=MENU_AMBER_WARM)
+
     def draw(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
         fade = _ease_out_cubic(_clamp(self.fade_time / 0.40))
+        if ctx.is_mobile:
+            self._draw_mobile(surface, fade)
+            return
 
         surface.blit(self._backdrop, (0, 0))
         lantern_copy = self._lantern_tex.copy()

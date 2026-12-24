@@ -34,7 +34,9 @@ class PauseOverlayScreen(BaseScreen):
         ]
 
         cx = SCREEN_WIDTH // 2
-        self.card_rect = pygame.Rect(cx - 220, 224, 440, 420)
+        self.desktop_card_rect = pygame.Rect(cx - 220, 224, 440, 420)
+        self.mobile_card_rect = pygame.Rect(50, 260, 440, 430)
+        self.card_rect = self.desktop_card_rect
         self._font_title = _load_serif_font(40, bold=True)
         self._font_sub = _load_serif_font(16, bold=False)
         self._font_item = _load_serif_font(25, bold=False)
@@ -42,16 +44,28 @@ class PauseOverlayScreen(BaseScreen):
         self._font_micro = pygame.font.SysFont("segoeui", 13, bold=True)
 
         self._weights: List[float] = [1.0, 0.0, 0.0, 0.0]
-        self._hit_rects: List[pygame.Rect] = [
-            pygame.Rect(self.card_rect.x + 56, 366 + i * 54 - 6, 328, 42)
+        self._hit_rects: List[pygame.Rect] = self._build_hit_rects()
+
+    def _build_hit_rects(self) -> List[pygame.Rect]:
+        y0 = self.card_rect.y + 148
+        return [
+            pygame.Rect(self.card_rect.x + 56, y0 + i * 54 - 6, 328, 44)
             for i in range(len(self.items))
         ]
 
+    def _sync_layout(self, ctx: ScreenContext) -> None:
+        target = self.mobile_card_rect if ctx.is_mobile else self.desktop_card_rect
+        if self.card_rect != target:
+            self.card_rect = target
+            self._hit_rects = self._build_hit_rects()
+
     def on_enter(self, ctx: ScreenContext) -> None:
+        self._sync_layout(ctx)
         self.selected_idx = 0
         self._weights = [1.0, 0.0, 0.0, 0.0]
 
     def handle_event(self, event: pygame.event.Event, ctx: ScreenContext) -> Optional[str]:
+        self._sync_layout(ctx)
         if event.type == pygame.KEYDOWN:
             if event.key in (pygame.K_ESCAPE, pygame.K_p):
                 ctx.sound.play("menu_move")
@@ -77,6 +91,7 @@ class PauseOverlayScreen(BaseScreen):
         return None
 
     def update(self, dt: float, mouse_pos: tuple[int, int], ctx: ScreenContext) -> Optional[str]:
+        self._sync_layout(ctx)
         for idx, rect in enumerate(self._hit_rects):
             if rect.collidepoint(mouse_pos) and idx != self.selected_idx:
                 self.selected_idx = idx
@@ -90,9 +105,10 @@ class PauseOverlayScreen(BaseScreen):
         return None
 
     def draw(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
+        self._sync_layout(ctx)
         self.gameplay_screen.draw(surface, ctx)
 
-        dim = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        dim = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
         dim.fill((4, 6, 10, 195))
         surface.blit(dim, (0, 0))
 
@@ -126,7 +142,7 @@ class PauseOverlayScreen(BaseScreen):
             font = self._font_item_active if w > 0.5 else self._font_item
             txt = font.render(label, True, (r, g, b))
             x = self.card_rect.x + 74 + shift_x
-            y = 366 + i * 54
+            y = self.card_rect.y + 148 + i * 54
             surface.blit(txt, (x, y))
 
             if w > 0.04:

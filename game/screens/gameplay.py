@@ -21,6 +21,11 @@ from game.graphics.sprites import draw_crystal, draw_exit_door, draw_survivor, d
 from game.maze.generator import MazeData, generate_maze
 from game.maze.pathfinding import find_path
 from game.screens.base import BaseScreen, ScreenContext
+from game.screens.mobile_ui import (
+    MobileActionBar,
+    TouchDPad,
+    draw_smoked_panel as draw_m_smoked_panel,
+)
 from game.screens.menu_scene import (
     MENU_AMBER_CORE,
     MENU_AMBER_WARM,
@@ -125,6 +130,7 @@ class GameplayScreen(BaseScreen):
 
     MAZE_VIEW_RECT = pygame.Rect(42, 114, 996, 706)
     SIDE_PANEL_RECT = pygame.Rect(1058, 114, 340, 706)
+    MOBILE_MAZE_RECT = pygame.Rect(16, 188, 508, 490)
 
     def __init__(self) -> None:
         self.anim_time: float = 0.0
@@ -168,6 +174,29 @@ class GameplayScreen(BaseScreen):
                 ("MAIN_MENU", "Main Menu", 446),
             ]
         )
+
+        # Mobile 540x960 portrait layout state & touch controls
+        self._baked_is_mobile: bool = False
+        self._m_font_val_sm = _load_mono(15, bold=True)
+        self._touch_dpad = TouchDPad(center_x=122, center_y=822, btn_size=50, gap=8)
+        self._m_action_bar = MobileActionBar(
+            [
+                ("SWAP_AI", "AI: BFS"),
+                ("TORCH", "Torch: OFF"),
+                ("PAUSE", "Pause"),
+                ("RESTART", "Restart"),
+                ("VISUALIZER", "Visualize"),
+                ("MAIN_MENU", "Main Menu"),
+            ],
+            font_size=15,
+        )
+        self._m_action_bar.layout_grid(y=740, cols=2, margin_x=236, total_w=540 + 212, btn_h=44, gap_x=10, gap_y=10)
+        # Explicitly fit right-half panel (x=236..524, total usable width 288)
+        rw = (288 - 10) // 2
+        for idx in range(len(self._m_action_bar.items)):
+            r_col = idx % 2
+            r_row = idx // 2
+            self._m_action_bar.rects[idx] = pygame.Rect(236 + r_col * (rw + 10), 742 + r_row * 54, rw, 44)
 
     def _build_survivor_cone_tex(self) -> pygame.Surface:
         """Pre-bake soft warm-amber flashlight cone projected ahead of the survivor."""
@@ -293,25 +322,36 @@ class GameplayScreen(BaseScreen):
             MENU_AMBER_WARM,
             duration=2.6,
         )
-        self._bake_maze_surface()
+        self._bake_maze_surface(self.MOBILE_MAZE_RECT if ctx.is_mobile else self.MAZE_VIEW_RECT, ctx.is_mobile)
+
+    def _active_maze_rect(self, ctx: ScreenContext) -> pygame.Rect:
+        return self.MOBILE_MAZE_RECT if ctx.is_mobile else self.MAZE_VIEW_RECT
 
     def _show_banner(self, text: str, color: Tuple[int, int, int], duration: float = 2.0) -> None:
         self.banner_text = text
         self.banner_color = color
         self.banner_timer = duration
 
-    def _bake_maze_surface(self) -> None:
+    def _bake_maze_surface(
+        self,
+        view_rect: Optional[pygame.Rect] = None,
+        is_mobile: bool = False,
+    ) -> None:
         """Pre-render weathered stone dungeon walls and subtle slate floor tiles."""
         assert self.maze is not None
+        if view_rect is None:
+            view_rect = self.MAZE_VIEW_RECT
+        self._baked_is_mobile = is_mobile
+        pad = 14 if is_mobile else 24
         tile = min(
-            (self.MAZE_VIEW_RECT.width - 24) // self.maze.cols,
-            (self.MAZE_VIEW_RECT.height - 24) // self.maze.rows,
+            (view_rect.width - pad) // self.maze.cols,
+            (view_rect.height - pad) // self.maze.rows,
         )
-        self._tile_size = max(16, tile)
+        self._tile_size = max(14, tile)
         grid_w = self._tile_size * self.maze.cols
         grid_h = self._tile_size * self.maze.rows
-        ox = self.MAZE_VIEW_RECT.x + (self.MAZE_VIEW_RECT.width - grid_w) // 2
-        oy = self.MAZE_VIEW_RECT.y + (self.MAZE_VIEW_RECT.height - grid_h) // 2
+        ox = view_rect.x + (view_rect.width - grid_w) // 2
+        oy = view_rect.y + (view_rect.height - grid_h) // 2
         self._maze_origin = (ox, oy)
 
         surf = pygame.Surface((grid_w, grid_h))
@@ -354,7 +394,7 @@ class GameplayScreen(BaseScreen):
 
         self.wall_surface = surf
 
-    def _held_direction(self) -> Tuple[int, int]:
+    def _held_direction(self, ctx: ScreenContext, mouse_pos: Tuple[int, int]) -> Tuple[int, int]:
         keys = pygame.key.get_pressed()
         if keys[pygame.K_UP] or keys[pygame.K_w]:
             return (0, -1)
@@ -364,10 +404,33 @@ class GameplayScreen(BaseScreen):
             return (-1, 0)
         if keys[pygame.K_RIGHT] or keys[pygame.K_d]:
             return (1, 0)
+        if ctx.is_mobile:
+            held = self._touch_dpad.update_held(mouse_pos, bool(pygame.mouse.get_pressed()[0]))
+            if held is not None:
+                return held
         return (0, 0)
 
     def handle_event(self, event: pygame.event.Event, ctx: ScreenContext) -> Optional[str]:
-        clicked = self.action_bar.hit_test(event)
+        if ctx.is_mobile and event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            dpad_dir = self._touch_dpad.direction_for_pos(event.pos)
+            if dpad_dir is not None and self.player is not None:
+                self.player.set_desired_direction(dpad_dir)
+                return None
+
+        clicked = (
+            self._m_action_bar.hit_test(event.pos)
+            if (ctx.is_mobile and event.type == pygame.MOUSEBUTTONDOWN and event.button == 1)
+            else self.action_bar.hit_test(event)
+        )
+        if clicked == "SWAP_AI":
+            self.switch_live_algorithm(ctx)
+            return None
+        if clicked == "TORCH":
+            ctx.settings.torchlight_mode = not ctx.settings.torchlight_mode
+            ctx.sound.play("flashlight_click")
+            state_lbl = "ON" if ctx.settings.torchlight_mode else "OFF"
+            self._show_banner(f"Torchlight Darkness Mode: {state_lbl}", MENU_AMBER_WARM, duration=1.6)
+            return None
         if clicked == "PAUSE":
             ctx.sound.play("menu_move")
             return "PAUSE"
@@ -419,7 +482,14 @@ class GameplayScreen(BaseScreen):
 
     def update(self, dt: float, mouse_pos: tuple[int, int], ctx: ScreenContext) -> Optional[str]:
         self.anim_time += dt
-        self.action_bar.update(dt, mouse_pos, ctx)
+        if self.maze is not None and self._baked_is_mobile != ctx.is_mobile:
+            self._bake_maze_surface(self._active_maze_rect(ctx), ctx.is_mobile)
+        if ctx.is_mobile:
+            self._m_action_bar.handle_mouse_motion(mouse_pos)
+            self._m_action_bar.items[0] = ("SWAP_AI", f"AI: {ctx.run_state.algorithm}")
+            self._m_action_bar.items[1] = ("TORCH", f"Torch: {'ON' if ctx.settings.torchlight_mode else 'OFF'}")
+        else:
+            self.action_bar.update(dt, mouse_pos, ctx)
 
         if self.banner_timer > 0.0:
             self.banner_timer = max(0.0, self.banner_timer - dt)
@@ -440,7 +510,7 @@ class GameplayScreen(BaseScreen):
         ctx.run_state.level_time_sec += dt
 
         # 1. Player movement + smooth flashlight aim easing
-        self.player.update(dt, self.maze, self._held_direction())
+        self.player.update(dt, self.maze, self._held_direction(ctx, mouse_pos))
         target_ang = math.atan2(self.player.facing[1], self.player.facing[0])
         diff = (target_ang - self._beam_angle + math.pi) % math.tau - math.pi
         self._beam_angle += diff * min(1.0, dt * 14.0)
@@ -582,8 +652,74 @@ class GameplayScreen(BaseScreen):
 
         return None
 
+    def _draw_mobile_hud_and_controls(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
+        # Top compact HUD
+        hud = pygame.Rect(16, 12, 508, 66)
+        self._draw_smoked_panel(surface, hud, accent=MENU_BLOOD_RED)
+        cols = [
+            ("SCORE", f"{ctx.run_state.score:05d}", MENU_OFF_WHITE, 18),
+            ("CRYSTALS", f"{ctx.run_state.crystals_remaining:02d}/{ctx.run_state.crystals_total_in_level:02d}", MENU_AMBER_CORE if ctx.run_state.crystals_remaining == 0 else MENU_AMBER_WARM, 118),
+            ("LEVEL", f"{ctx.run_state.level}/{MAX_LEVELS}", MENU_OFF_WHITE, 232),
+            ("LIVES", "", MENU_BLOOD_RED, 314),
+            ("TIME", f"{int(ctx.run_state.elapsed_time_sec)//60:02d}:{int(ctx.run_state.elapsed_time_sec)%60:02d}", MENU_AMBER_WARM, 422),
+        ]
+        for lbl, val, vcol, dx in cols:
+            surface.blit(self._font_label.render(lbl, True, _SLATE_MUTED), (hud.x + dx, hud.y + 10))
+            if lbl == "LIVES":
+                for i in range(3):
+                    lx = hud.x + dx + 8 + i * 22
+                    ly = hud.y + 42
+                    alive = i < ctx.run_state.lives
+                    pygame.draw.circle(surface, MENU_BLOOD_RED if alive else (36, 42, 52), (lx, ly), 7)
+                    if alive:
+                        pygame.draw.circle(surface, MENU_OFF_WHITE, (lx - 2, ly - 2), 2)
+            else:
+                surface.blit(self._font_val.render(val, True, vcol), (hud.x + dx, hud.y + 30))
+
+        # Slim Pursuit Engine telemetry strip
+        algo = ctx.run_state.algorithm
+        algo_col = MENU_AMBER_WARM if algo == ALGO_BFS else _COOL_BLUE
+        tele = pygame.Rect(16, 86, 508, 92)
+        self._draw_smoked_panel(surface, tele, accent=algo_col)
+
+        surface.blit(self._font_small.render(f"Pursuit Engine · {algo}", True, algo_col), (tele.x + 14, tele.y + 8))
+        unlocked = self.exit_gate.unlocked if self.exit_gate else False
+        obj_txt = "EXIT UNLOCKED!" if unlocked else f"Gather {ctx.run_state.crystals_remaining} crystals"
+        obj_s = self._font_micro.render(obj_txt, True, MENU_AMBER_CORE if unlocked else MENU_AMBER_WARM)
+        surface.blit(obj_s, (tele.right - obj_s.get_width() - 14, tele.y + 10))
+
+        pygame.draw.line(surface, _GLASS_BORDER, (tele.x + 14, tele.y + 31), (tele.right - 14, tele.y + 31), 1)
+
+        other_lbl = "BFS" if algo == ALGO_DFS else "DFS"
+        path_txt = (
+            f"{self.metrics.path_length:02d} ({other_lbl}:{self._compare_len:02d})"
+            if self._compare_len > 0
+            else f"{self.metrics.path_length:02d}t"
+        )
+        m_items = [
+            ("VISITED", f"{self.metrics.visited_nodes:03d}", MENU_OFF_WHITE, 14),
+            ("PATH", path_txt, algo_col, 96),
+            ("TIME", f"{self.metrics.execution_time_ms:.2f}ms", MENU_OFF_WHITE, 232),
+            ("STATE", self.metrics.zombie_status.title(), MENU_BLOOD_RED if ("HUNT" in self.metrics.zombie_status or "STALK" in self.metrics.zombie_status) else MENU_AMBER_WARM, 326),
+        ]
+        for lbl, val, col, dx in m_items:
+            surface.blit(self._font_micro.render(lbl, True, _SLATE_MUTED), (tele.x + dx, tele.y + 40))
+            surface.blit(self._m_font_val_sm.render(val, True, col), (tele.x + dx, tele.y + 59))
+
+        # Bottom touch D-pad & action grid
+        self._touch_dpad.draw(surface, accent=algo_col)
+        self._m_action_bar.items[0] = ("SWAP_AI", f"AI: {ctx.run_state.algorithm}")
+        self._m_action_bar.items[1] = ("TORCH", f"Torch: {'ON' if ctx.settings.torchlight_mode else 'OFF'}")
+        self._m_action_bar.draw(surface, primary_id="SWAP_AI", accent=algo_col)
+
     def draw(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
+        if self.maze is not None and self._baked_is_mobile != ctx.is_mobile:
+            self._bake_maze_surface(self._active_maze_rect(ctx), ctx.is_mobile)
         surface.fill(MENU_BG_BASE)
+        if ctx.is_mobile:
+            self._draw_maze_area(surface, ctx)
+            self._draw_mobile_hud_and_controls(surface, ctx)
+            return
         self._draw_top_hud(surface, ctx)
         self._draw_maze_area(surface, ctx)
         self._draw_side_telemetry(surface, ctx)
@@ -645,7 +781,8 @@ class GameplayScreen(BaseScreen):
         surface.blit(self._font_val_lg.render(f"{mins:02d}:{secs:02d}", True, MENU_AMBER_WARM), (1166, 54))
 
     def _draw_maze_area(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
-        self._draw_smoked_panel(surface, self.MAZE_VIEW_RECT)
+        mv = self._active_maze_rect(ctx)
+        self._draw_smoked_panel(surface, mv)
         if self.maze is None or self.wall_surface is None:
             return
 
@@ -661,7 +798,7 @@ class GameplayScreen(BaseScreen):
         oy += shake_y
 
         prev_clip = surface.get_clip()
-        surface.set_clip(self.MAZE_VIEW_RECT.inflate(-6, -6))
+        surface.set_clip(mv.inflate(-6, -6))
 
         surface.blit(self.wall_surface, (ox, oy))
 
@@ -747,7 +884,6 @@ class GameplayScreen(BaseScreen):
             )
             dark_fill = (4, 6, 10, 224)
             # Fill 4 strips around the rotated cutout so entire maze outside beam is dark
-            mv = self.MAZE_VIEW_RECT
             for strip_r in (
                 pygame.Rect(mv.left, mv.top, mv.width, max(0, shroud_rect.top - mv.top)),
                 pygame.Rect(mv.left, shroud_rect.bottom, mv.width, max(0, mv.bottom - shroud_rect.bottom)),
@@ -813,18 +949,18 @@ class GameplayScreen(BaseScreen):
         if self._danger_level > 0.05:
             pulse_d = 0.65 + 0.35 * math.sin(self.anim_time * 9.0)
             da = int(135 * self._danger_level * pulse_d)
-            d_surf = pygame.Surface(self.MAZE_VIEW_RECT.size, pygame.SRCALPHA)
+            d_surf = pygame.Surface(mv.size, pygame.SRCALPHA)
             pygame.draw.rect(d_surf, (*MENU_BLOOD_RED, da), d_surf.get_rect(), width=5, border_radius=8)
-            surface.blit(d_surf, self.MAZE_VIEW_RECT.topleft)
+            surface.blit(d_surf, mv.topleft)
 
         surface.set_clip(prev_clip)
 
         # Banner toast inside maze top
         if self.banner_timer > 0.0 and self.banner_text:
             txt = self._font_small.render(self.banner_text, True, MENU_OFF_WHITE)
-            b_rect = pygame.Rect(0, 0, txt.get_width() + 36, 34)
-            b_rect.centerx = self.MAZE_VIEW_RECT.centerx
-            b_rect.top = self.MAZE_VIEW_RECT.top + 12
+            b_rect = pygame.Rect(0, 0, min(mv.width - 20, txt.get_width() + 36), 34)
+            b_rect.centerx = mv.centerx
+            b_rect.top = mv.top + 12
             bg = pygame.Surface((b_rect.width, b_rect.height), pygame.SRCALPHA)
             pygame.draw.rect(bg, (8, 11, 16, 232), bg.get_rect(), border_radius=5)
             pygame.draw.rect(bg, (*self.banner_color, 215), bg.get_rect(), width=1, border_radius=5)

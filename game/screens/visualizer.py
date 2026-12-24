@@ -15,6 +15,14 @@ from game.maze.pathfinding import (
     run_dfs,
 )
 from game.screens.base import BaseScreen, ScreenContext
+from game.screens.mobile_ui import (
+    MOBILE_WIDTH,
+    MobileActionBar,
+    build_portrait_corridor,
+    build_portrait_vignette,
+    draw_mobile_header,
+    draw_smoked_panel,
+)
 from game.screens.menu_scene import (
     Fog,
     MENU_AMBER_CORE,
@@ -205,6 +213,28 @@ class AlgorithmVisualizerScreen(BaseScreen):
             ]
         )
 
+        # Mobile 540x960 portrait layout state
+        self._m_chambers: Tuple[pygame.Rect, pygame.Rect] = (
+            pygame.Rect(24, 134, 492, 344),
+            pygame.Rect(24, 488, 492, 344),
+        )
+        self._m_action_bar = MobileActionBar(
+            [
+                ("START", "Start"),
+                ("STEP", "Step +1"),
+                ("RESET", "Reset"),
+                ("NEW_MAZE", "New Maze"),
+                ("SPEED", "Normal"),
+                ("BACK", "Back"),
+            ],
+            font_size=16,
+        )
+        self._m_action_bar.layout_grid(y=844, cols=3, margin_x=24, total_w=MOBILE_WIDTH, btn_h=38, gap_x=8, gap_y=8)
+        self._m_backdrop: Optional[pygame.Surface] = None
+        self._m_vignette: Optional[pygame.Surface] = None
+        self._m_font_sec = _load_serif_font(18, bold=True)
+        self._m_font_val = _load_mono(14, bold=True)
+
         self._generate_new_case()
 
     def _build_corridor_backdrop(self) -> pygame.Surface:
@@ -253,6 +283,12 @@ class AlgorithmVisualizerScreen(BaseScreen):
         self.step_idx = 0
         self.fade_time = 0.0
         self.action_bar.set_label("START", "Start Visualization")
+        self._sync_mobile_labels()
+
+    def _sync_mobile_labels(self) -> None:
+        self._m_action_bar.items[0] = ("START", "Pause" if self.playing else ("Replay" if self.step_idx >= self._max_steps() else "Start"))
+        spd = self.SPEED_LEVELS[self.speed_idx][0].replace("Speed: ", "")
+        self._m_action_bar.items[4] = ("SPEED", f"Spd: {spd}")
 
     def _recompute_paths(self) -> None:
         """Recompute BFS and DFS steps for current `self.start` and `self.goal`."""
@@ -265,10 +301,26 @@ class AlgorithmVisualizerScreen(BaseScreen):
         self.playing = False
         self.action_bar.set_label("START", "Start Visualization")
 
-    def _cell_at_pos(self, pos: Tuple[int, int], allow_wall: bool = False) -> Optional[Tuple[int, int]]:
+    def _cell_at_pos(self, pos: Tuple[int, int], allow_wall: bool = False, is_mobile: bool = False) -> Optional[Tuple[int, int]]:
         """Map screen (x, y) to a maze (col, row) inside either chamber."""
         if self.maze is None:
             return None
+        if is_mobile:
+            rects = self._m_chambers
+            for rect in rects:
+                grid_box = pygame.Rect(rect.x + 14, rect.y + 62, rect.width - 28, rect.height - 92)
+                tile = min(grid_box.width // self.maze.cols, grid_box.height // self.maze.rows)
+                ox = grid_box.x + (grid_box.width - tile * self.maze.cols) // 2
+                oy = grid_box.y + (grid_box.height - tile * self.maze.rows) // 2
+                grid_rect = pygame.Rect(ox, oy, tile * self.maze.cols, tile * self.maze.rows)
+                if grid_rect.collidepoint(pos):
+                    c = (pos[0] - ox) // tile
+                    r = (pos[1] - oy) // tile
+                    if 0 <= c < self.maze.cols and 0 <= r < self.maze.rows:
+                        if allow_wall or self.maze.is_walkable(c, r):
+                            return (c, r)
+            return None
+
         chamber_y = 122
         chamber_h = 680
         chamber_w = (SCREEN_WIDTH - self.MARGIN * 2 - 28) // 2
@@ -323,10 +375,15 @@ class AlgorithmVisualizerScreen(BaseScreen):
         self.action_bar.set_label("SPEED", label)
 
     def handle_event(self, event: pygame.event.Event, ctx: ScreenContext) -> Optional[str]:
-        clicked = self.action_bar.hit_test(event)
+        clicked = (
+            self._m_action_bar.hit_test(event.pos)
+            if (ctx.is_mobile and event.type == pygame.MOUSEBUTTONDOWN and event.button == 1)
+            else self.action_bar.hit_test(event)
+        )
         if clicked == "START":
             ctx.sound.play("flashlight_click")
             self._toggle_play()
+            self._sync_mobile_labels()
             return None
         if clicked == "STEP":
             ctx.sound.play("step")
@@ -334,20 +391,24 @@ class AlgorithmVisualizerScreen(BaseScreen):
             self.action_bar.set_label("START", "Start Visualization")
             if self.step_idx < self._max_steps():
                 self.step_idx += 1
+            self._sync_mobile_labels()
             return None
         if clicked == "RESET":
             ctx.sound.play("menu_move")
             self.playing = False
             self.step_idx = 0
             self.action_bar.set_label("START", "Start Visualization")
+            self._sync_mobile_labels()
             return None
         if clicked == "NEW_MAZE":
             ctx.sound.play("flashlight_click")
             self._generate_new_case()
+            self._sync_mobile_labels()
             return None
         if clicked == "SPEED":
             ctx.sound.play("menu_move")
             self._cycle_speed()
+            self._sync_mobile_labels()
             return None
         if clicked == "BACK":
             ctx.sound.play("menu_move")
@@ -356,25 +417,28 @@ class AlgorithmVisualizerScreen(BaseScreen):
         if event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3):
             shift_held = bool(pygame.key.get_mods() & pygame.KMOD_SHIFT)
             if shift_held and event.button == 1 and self.maze is not None:
-                cell = self._cell_at_pos(event.pos, allow_wall=True)
+                cell = self._cell_at_pos(event.pos, allow_wall=True, is_mobile=ctx.is_mobile)
                 if cell is not None and cell != self.start and cell != self.goal:
                     c, r = cell
                     if 1 <= c < self.maze.cols - 1 and 1 <= r < self.maze.rows - 1:
                         cur = self.maze.grid[r][c]
                         self.maze.grid[r][c] = TILE_FLOOR if cur == TILE_WALL else TILE_WALL
                         self._recompute_paths()
+                        self._sync_mobile_labels()
                         ctx.sound.play("flashlight_click")
                         return None
-            cell = self._cell_at_pos(event.pos)
+            cell = self._cell_at_pos(event.pos, is_mobile=ctx.is_mobile)
             if cell is not None:
                 if event.button == 1 and cell != self.start:
                     self.goal = cell
                     self._recompute_paths()
+                    self._sync_mobile_labels()
                     ctx.sound.play("step")
                     return None
                 if event.button == 3 and cell != self.goal:
                     self.start = cell
                     self._recompute_paths()
+                    self._sync_mobile_labels()
                     ctx.sound.play("step")
                     return None
 
@@ -405,7 +469,11 @@ class AlgorithmVisualizerScreen(BaseScreen):
         self.anim_time += dt
         self.fade_time += dt
         self.fog.update(dt)
-        self.action_bar.update(dt, mouse_pos, ctx)
+        if ctx.is_mobile:
+            if self._m_action_bar.handle_mouse_motion(mouse_pos):
+                ctx.sound.play("menu_move")
+        else:
+            self.action_bar.update(dt, mouse_pos, ctx)
 
         if self.playing:
             self.step_timer += dt
@@ -416,6 +484,7 @@ class AlgorithmVisualizerScreen(BaseScreen):
                 else:
                     self.playing = False
                     self.action_bar.set_label("START", "Replay Visualization")
+        self._sync_mobile_labels()
         return None
 
     def _draw_algo_chamber(
@@ -523,7 +592,126 @@ class AlgorithmVisualizerScreen(BaseScreen):
         ds_surf = self._font_micro.render(ds_text, True, accent)
         _blit_crisp(surface, ds_surf, (rect.x + 24, ds_y), fade)
 
+    def _draw_mobile_chamber(
+        self,
+        surface: pygame.Surface,
+        rect: pygame.Rect,
+        title: str,
+        accent: Tuple[int, int, int],
+        steps: List[SearchStep],
+        exec_ms: float,
+    ) -> None:
+        assert self.maze is not None
+        step = steps[min(self.step_idx, len(steps) - 1)]
+        draw_smoked_panel(surface, rect, border_color=_GLASS_BORDER, fill_alpha=208, radius=9)
+        pygame.draw.rect(surface, accent, pygame.Rect(rect.x, rect.y + 12, 3, 38), border_radius=2)
+
+        t_surf = self._m_font_sec.render(title, True, MENU_OFF_WHITE)
+        surface.blit(t_surf, (rect.x + 14, rect.y + 8))
+
+        path_len = max(0, len(step.path) - 1) if step.path else 0
+        m_txt = f"Nodes:{len(step.visited):03d}  ·  Path:{path_len:02d}  ·  {exec_ms:.2f}ms"
+        m_col = _CELL_PATH_GREEN if step.found else accent
+        ms = self._m_font_val.render(m_txt, True, m_col)
+        surface.blit(ms, (rect.x + 14, rect.y + 34))
+
+        # Status badge top-right
+        st_lbl = "FOUND" if step.found else "SEARCHING"
+        st_s = self._font_micro.render(st_lbl, True, _CELL_PATH_GREEN if step.found else MENU_AMBER_WARM)
+        surface.blit(st_s, (rect.right - st_s.get_width() - 14, rect.y + 12))
+
+        grid_box = pygame.Rect(rect.x + 14, rect.y + 62, rect.width - 28, rect.height - 92)
+        tile = min(grid_box.width // self.maze.cols, grid_box.height // self.maze.rows)
+        ox = grid_box.x + (grid_box.width - tile * self.maze.cols) // 2
+        oy = grid_box.y + (grid_box.height - tile * self.maze.rows) // 2
+
+        path_set = set(step.path)
+        for r in range(self.maze.rows):
+            for c in range(self.maze.cols):
+                cell = (c, r)
+                cr = pygame.Rect(ox + c * tile + 1, oy + r * tile + 1, tile - 2, tile - 2)
+                if self.maze.grid[r][c] == TILE_WALL:
+                    col = _CELL_WALL_BLACK
+                elif cell == self.start:
+                    col = _CELL_START_BLUE
+                elif cell == self.goal:
+                    col = _CELL_TARGET_YELLOW
+                elif cell in path_set:
+                    col = _CELL_PATH_GREEN
+                elif cell in step.exploring:
+                    col = _CELL_EXPLORING_ORANGE
+                elif cell in step.visited:
+                    col = _CELL_VISITED_RED
+                else:
+                    col = _CELL_FLOOR_DARK
+                pygame.draw.rect(surface, col, cr, border_radius=2)
+
+        if len(step.path) >= 2:
+            pts = [(ox + c * tile + tile // 2, oy + r * tile + tile // 2) for c, r in step.path]
+            pygame.draw.lines(surface, (235, 245, 235), False, pts, 2)
+
+        for pos, tag, tcol in ((self.start, "Z", MENU_OFF_WHITE), (self.goal, "P", MENU_BG_BASE)):
+            c, r = pos
+            cr = pygame.Rect(ox + c * tile + 1, oy + r * tile + 1, tile - 2, tile - 2)
+            pygame.draw.rect(surface, _CELL_START_BLUE if pos == self.start else _CELL_TARGET_YELLOW, cr, border_radius=2)
+            lbl = self._font_micro.render(tag, True, tcol)
+            surface.blit(lbl, lbl.get_rect(center=cr.center))
+
+        ds_y = rect.bottom - 24
+        if step.algorithm == "BFS":
+            items = ", ".join(f"({c},{r})" for c, r in step.frontier[:4])
+            ds_text = f"Queue ({len(step.frontier)}): [{items}{'...' if len(step.frontier) > 4 else ''}]"
+        else:
+            items = ", ".join(f"({c},{r})" for c, r in list(reversed(step.frontier[-4:])))
+            ds_text = f"Stack ({len(step.frontier)}): [{items}{'...' if len(step.frontier) > 4 else ''}]"
+        ds_surf = self._font_micro.render(ds_text, True, accent)
+        surface.blit(ds_surf, (rect.x + 14, ds_y))
+
+    def _draw_mobile(self, surface: pygame.Surface) -> None:
+        if self._m_backdrop is None:
+            self._m_backdrop = build_portrait_corridor()
+            veil = pygame.Surface(self._m_backdrop.get_size(), pygame.SRCALPHA)
+            veil.fill((4, 6, 10, 152))
+            self._m_backdrop.blit(veil, (0, 0))
+            self._m_vignette = build_portrait_vignette()
+
+        surface.blit(self._m_backdrop, (0, 0))
+        if self._m_vignette is not None:
+            surface.blit(self._m_vignette, (0, 0))
+
+        draw_mobile_header(
+            surface,
+            "Pathfinding Lab",
+            f"Z{self.start} -> P{self.goal}  ·  Step {self.step_idx}/{self._max_steps()}  ·  Tap grid moves P",
+            title_size=30,
+            y_top=16,
+        )
+
+        # Compact 6-color legend row
+        lx = 24
+        ly = 104
+        for col, name in (
+            (_CELL_START_BLUE, "Z"),
+            (_CELL_TARGET_YELLOW, "P"),
+            (_CELL_VISITED_RED, "Visited"),
+            (_CELL_EXPLORING_ORANGE, "Explore"),
+            (_CELL_PATH_GREEN, "Path"),
+            (_CELL_WALL_BLACK, "Wall"),
+        ):
+            pygame.draw.rect(surface, col, pygame.Rect(lx, ly + 2, 11, 11), border_radius=2)
+            pygame.draw.rect(surface, (62, 74, 92), pygame.Rect(lx, ly + 2, 11, 11), width=1, border_radius=2)
+            t = self._font_micro.render(name, True, _SLATE_MUTED)
+            surface.blit(t, (lx + 15, ly))
+            lx += t.get_width() + 26
+
+        self._draw_mobile_chamber(surface, self._m_chambers[0], "Breadth-First Search (BFS)", MENU_AMBER_WARM, self.bfs_steps, self.bfs_time_ms)
+        self._draw_mobile_chamber(surface, self._m_chambers[1], "Depth-First Search (DFS)", _COOL_BLUE, self.dfs_steps, self.dfs_time_ms)
+        self._m_action_bar.draw(surface, primary_id="START", accent=MENU_AMBER_WARM)
+
     def draw(self, surface: pygame.Surface, ctx: ScreenContext) -> None:
+        if ctx.is_mobile:
+            self._draw_mobile(surface)
+            return
         fade = _ease_out_cubic(_clamp(self.fade_time / 0.35))
 
         surface.blit(self._backdrop, (0, 0))
