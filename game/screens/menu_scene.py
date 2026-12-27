@@ -20,6 +20,7 @@ Classes:
 
 import math
 import random
+import sys
 from typing import List, Optional, Tuple
 import pygame
 
@@ -1317,13 +1318,13 @@ class MainMenuScreen(BaseScreen):
                 self._click_played = True
                 ctx.sound.play("flashlight_click")
 
-        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE and sys.platform != "emscripten":
             ctx.sound.play("flashlight_click")
             self._pending_nav = "QUIT"
             return None
 
         nav = self.menu_list.handle_event(event, ctx)
-        if nav is not None:
+        if nav is not None and not (nav == "QUIT" and sys.platform == "emscripten"):
             self._pending_nav = nav
         return None
 
