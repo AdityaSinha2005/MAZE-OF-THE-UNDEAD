@@ -1,6 +1,5 @@
 """MAZE OF THE UNDEAD - Main Application Entry Point and Responsive Screen Router."""
 
-import asyncio
 import ctypes
 import os
 import sys
@@ -208,7 +207,7 @@ class GameApp:
             if event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
                 self.toggle_fullscreen()
                 continue
-            if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE and self.current_key == "MAIN_MENU" and sys.platform != "emscripten":
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE and self.current_key == "MAIN_MENU":
                 self.running = False
                 return
 
@@ -237,19 +236,19 @@ class GameApp:
             self.screen.blit(scaled, vp.topleft)
         pygame.display.flip()
 
-    async def run(self) -> None:
+    def run(self) -> None:
         """Run the main 60 FPS game loop."""
         while self.running:
             dt = min(0.05, self.clock.tick(FPS) / 1000.0)
             self.step_frame(dt)
-            await asyncio.sleep(0)
         pygame.quit()
 
 
-async def main() -> None:
+def main() -> None:
     app = GameApp()
-    await app.run()
+    app.run()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
+    sys.exit(0)
